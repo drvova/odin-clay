@@ -1,0 +1,13 @@
+# Made here
+/build/
+/odin-clay.exe
+odin/
+.clay/
+.agents/
+
+# Made from the declarations of the installed Clay, whose licence does not let others pass them on: "odin-clay update" writes them
+/clay/api.odin
+/clay/pieces.txt
+/clay/missing.txt
+/clay/sides.txt
+/clay/version.txt

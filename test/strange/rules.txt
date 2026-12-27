@@ -1,0 +1,7 @@
+part clay
+math __clay_math/
+whole howMany
+type Amount => number
+read export pipeline function => export function
+was lamp_rotate => lamp_turn
+was no_more => not_there

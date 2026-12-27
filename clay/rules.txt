@@ -1,0 +1,35 @@
+# What odin-clay has to know about Clay beyond its declarations. When a new Clay does something differently, change it here: the next build notices
+# and writes the bindings again. The program itself need not change.
+
+# part MODULE [PREFIX]: a module whose names are offered, "-" for what is there without an import, a slash at the end for all below. The first to have
+# a name keeps it; a prefix goes before all names of the module.
+part three
+part clay
+part clay/physics
+part clay/multiplayer
+part clay/navigation
+part -
+part three/addons/
+part clay/steam steam_
+part clay/physics2d flat_
+part clay/modeling model_
+part clay/test test_
+
+# math FOLDER: where Vector3, Matrix4 and the others are declared that go by value.
+math __clay_math/
+
+# whole NAMES, double NAMES: TypeScript has one kind of number. Parameters and fields of these names are whole (i32), or need more than 24 bits
+# (f64); all others are f32. A star stands for any beginning.
+whole index count id flags groups detail channel itemSize renderOrder length slot frame size_t maxPlayers maxSteps samples button side type format
+whole *Index *Count *Id *Flags *Groups *Segments *_segments *Handle *Usage
+double elapsed serverTime now currentTime time timestamp *Tick
+
+# type NAME => TYPE: takes a type for another one, written as in TypeScript.
+#     type Vector3Like => Vector3
+
+# read TEXT => TEXT: changes the declarations before they are read, for a way of writing that the reader does not know. It skips by itself what it
+# cannot read, and clay\missing.txt says so.
+#     read export declare using => export declare const
+
+# was OLD => NEW: a procedure or type that Clay calls something else now. Programs may go on using the old name.
+#     was mesh_paint => mesh_set_color

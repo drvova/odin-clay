@@ -1,0 +1,6 @@
+{
+  "title": "Network",
+  "multiplayer": { "maxPlayers": 2, "port": 47190, "tickRate": 30, "connect": null },
+  "network": { "listenPorts": [47190], "hosts": [{ "host": "127.0.0.1", "ports": [47190] }], "lan": true },
+  "gameId": "odin-clay-network"
+}

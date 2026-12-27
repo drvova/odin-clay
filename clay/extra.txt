@@ -1,0 +1,213 @@
+#piece things_Uniforms
+#use three DataTexture DataTexture
+#use three DepthTexture DepthTexture
+#use three IUniform IUniform
+#use three Matrix4 Matrix4
+#use three Texture Texture
+#use three Vector2 Vector2
+#use three Vector3 Vector3
+#use three Vector4 Vector4
+const blank: Texture = new DataTexture(new Uint8Array(4), 1, 1);
+class Slots {
+    readonly all = {
+        f0: { value: 0 }, f1: { value: 0 }, f2: { value: 0 }, f3: { value: 0 }, f4: { value: 0 }, f5: { value: 0 }, f6: { value: 0 }, f7: { value: 0 }, f8: { value: 0 }, f9: { value: 0 }, f10: { value: 0 }, f11: { value: 0 }, f12: { value: 0 }, f13: { value: 0 }, f14: { value: 0 }, f15: { value: 0 }, f16: { value: 0 }, f17: { value: 0 }, f18: { value: 0 }, f19: { value: 0 }, f20: { value: 0 }, f21: { value: 0 }, f22: { value: 0 }, f23: { value: 0 },
+        a0: { value: new Vector2() }, a1: { value: new Vector2() }, a2: { value: new Vector2() }, a3: { value: new Vector2() }, a4: { value: new Vector2() }, a5: { value: new Vector2() }, a6: { value: new Vector2() }, a7: { value: new Vector2() },
+        b0: { value: new Vector3() }, b1: { value: new Vector3() }, b2: { value: new Vector3() }, b3: { value: new Vector3() }, b4: { value: new Vector3() }, b5: { value: new Vector3() }, b6: { value: new Vector3() }, b7: { value: new Vector3() }, b8: { value: new Vector3() }, b9: { value: new Vector3() }, b10: { value: new Vector3() }, b11: { value: new Vector3() },
+        c0: { value: new Vector4() }, c1: { value: new Vector4() }, c2: { value: new Vector4() }, c3: { value: new Vector4() }, c4: { value: new Vector4() }, c5: { value: new Vector4() }, c6: { value: new Vector4() }, c7: { value: new Vector4() },
+        m0: { value: new Matrix4() }, m1: { value: new Matrix4() }, m2: { value: new Matrix4() }, m3: { value: new Matrix4() },
+        t0: { value: blank }, t1: { value: blank }, t2: { value: blank }, t3: { value: blank }, t4: { value: blank }, t5: { value: blank }, t6: { value: blank }, t7: { value: blank }, t8: { value: blank }, t9: { value: blank }, t10: { value: blank }, t11: { value: blank },
+        d0: { value: new DepthTexture(1, 1) }, d1: { value: new DepthTexture(1, 1) },
+    };
+    readonly f: IUniform<number>[] = [this.all.f0, this.all.f1, this.all.f2, this.all.f3, this.all.f4, this.all.f5, this.all.f6, this.all.f7, this.all.f8, this.all.f9, this.all.f10, this.all.f11, this.all.f12, this.all.f13, this.all.f14, this.all.f15, this.all.f16, this.all.f17, this.all.f18, this.all.f19, this.all.f20, this.all.f21, this.all.f22, this.all.f23];
+    readonly a: IUniform<Vector2>[] = [this.all.a0, this.all.a1, this.all.a2, this.all.a3, this.all.a4, this.all.a5, this.all.a6, this.all.a7];
+    readonly b: IUniform<Vector3>[] = [this.all.b0, this.all.b1, this.all.b2, this.all.b3, this.all.b4, this.all.b5, this.all.b6, this.all.b7, this.all.b8, this.all.b9, this.all.b10, this.all.b11];
+    readonly c: IUniform<Vector4>[] = [this.all.c0, this.all.c1, this.all.c2, this.all.c3, this.all.c4, this.all.c5, this.all.c6, this.all.c7];
+    readonly m: IUniform<Matrix4>[] = [this.all.m0, this.all.m1, this.all.m2, this.all.m3];
+    readonly t: IUniform<Texture>[] = [this.all.t0, this.all.t1, this.all.t2, this.all.t3, this.all.t4, this.all.t5, this.all.t6, this.all.t7, this.all.t8, this.all.t9, this.all.t10, this.all.t11];
+    readonly d: IUniform<DepthTexture>[] = [this.all.d0, this.all.d1];
+}
+const things_Uniforms: Slots[] = [];
+#piece uniforms_new
+#need things_Uniforms
+function uniforms_new(): number { things_Uniforms.push(new Slots()); return things_Uniforms.length - 1; }
+#piece uniforms_set_float
+#need things_Uniforms
+function uniforms_set_float(self: number, slot: number, value: number): void { things_Uniforms[self].f[slot].value = value; }
+#piece uniforms_set_vec2
+#need things_Uniforms
+function uniforms_set_vec2(self: number, slot: number, x: number, y: number): void { things_Uniforms[self].a[slot].value.set(x, y); }
+#piece uniforms_set_vec3
+#need things_Uniforms
+function uniforms_set_vec3(self: number, slot: number, x: number, y: number, z: number): void { things_Uniforms[self].b[slot].value.set(x, y, z); }
+#piece uniforms_set_vec4
+#need things_Uniforms
+function uniforms_set_vec4(self: number, slot: number, x: number, y: number, z: number, w: number): void { things_Uniforms[self].c[slot].value.set(x, y, z, w); }
+#piece uniforms_set_mat4
+#need things_Uniforms
+#need matrix4_at
+function uniforms_set_mat4(self: number, slot: number, value: number): void { things_Uniforms[self].m[slot].value.copy(matrix4_at(value)); }
+#piece uniforms_set_texture
+#need things_Uniforms
+#need things_Texture
+function uniforms_set_texture(self: number, slot: number, value: number): void { things_Uniforms[self].t[slot].value = things_Texture[value] ?? blank; }
+#piece uniforms_set_depth
+#need things_Uniforms
+#need things_Texture
+#use three DepthTexture DepthTexture
+function uniforms_set_depth(self: number, slot: number, value: number): void { things_Uniforms[self].d[slot].value = things_Texture[value]! as DepthTexture; }
+#piece shader_new
+#use three ShaderMaterial ShaderMaterial
+#need things_Uniforms
+#need things_Material
+function shader_new(uniforms: number, names: number, names_count: number, vertex: number, vertex_count: number, fragment: number, fragment_count: number, fog: number, vertex_colors: number): number {
+    const before = text(names, names_count);
+    return keep_Material(new ShaderMaterial({ uniforms: things_Uniforms[uniforms].all, vertexShader: before + text(vertex, vertex_count), fragmentShader: before + text(fragment, fragment_count), fog: fog !== 0, vertexColors: vertex_colors !== 0 }));
+}
+#piece object3d_set_numbers
+#need shared
+#need things_Object3D
+#need list_f32
+function object3d_set_numbers(self: number, numbers: number, count: number): void { things_Object3D[self]!.userData.odin = list_f32(numbers, count); }
+#piece put_numbers
+function put_numbers(numbers: number[], at: number): void {
+    const start = room(numbers.length * 4);
+    for (let i = 0; i < numbers.length; i += 1) { F32[(start >> 2) + i] = numbers[i]; }
+    I32[at >> 2] = start;
+    I32[at + 4 >> 2] = numbers.length;
+}
+#piece object3d_numbers
+#need shared
+#need things_Object3D
+#need put_numbers
+function object3d_numbers(self: number): number { const out = room(8); put_numbers(things_Object3D[self]!.userData.odin ?? [], out); return out; }
+#piece send_to_server
+#use SHARED sure odin_sure
+#use SHARED loose odin_loose
+#need list_f32
+#need shared
+function send_to_server(channel: number, numbers: number, count: number, words: number, words_count: number, loose: number): void { if (loose !== 0) { odin_loose.fireServer(channel, list_f32(numbers, count), text(words, words_count)); } else { odin_sure.fireServer(channel, list_f32(numbers, count), text(words, words_count)); } }
+#piece send_to_player
+#use SHARED sure odin_sure
+#use SHARED loose odin_loose
+#need list_f32
+#need things_Player
+#need shared
+function send_to_player(player: number, channel: number, numbers: number, count: number, words: number, words_count: number, loose: number): void { const one = things_Player[player]!; if (loose !== 0) { odin_loose.fireClient(one, channel, list_f32(numbers, count), text(words, words_count)); } else { odin_sure.fireClient(one, channel, list_f32(numbers, count), text(words, words_count)); } }
+#piece send_to_all
+#use SHARED sure odin_sure
+#use SHARED loose odin_loose
+#need list_f32
+#need shared
+function send_to_all(channel: number, numbers: number, count: number, words: number, words_count: number, loose: number): void { if (loose !== 0) { odin_loose.fireAllClients(channel, list_f32(numbers, count), text(words, words_count)); } else { odin_sure.fireAllClients(channel, list_f32(numbers, count), text(words, words_count)); } }
+#piece put_message
+#need put_numbers
+function put_message(channel: number, player: number, numbers: number[], words: string): number {
+    const at = room(24);
+    I32[at >> 2] = channel;
+    I32[at + 4 >> 2] = player;
+    put_numbers(numbers, at + 8);
+    put_text(words, at + 16);
+    return at;
+}
+#piece listen_to_players
+#use SHARED sure odin_sure
+#use SHARED loose odin_loose
+#use clay/multiplayer Player Player
+#need put_message
+#need things_Player
+#need runtime:call__nn
+#need shared
+function listen_to_players(heard: number, data: number): void {
+    // A client can send whatever it likes, so what is no number never reaches the program.
+    const take = (player: Player, channel: number, numbers: number[], words: string): void => {
+        if (Number.isInteger(channel) && numbers.every((one: number): boolean => Number.isFinite(one))) { call__nn(heard, data, put_message(channel, keep_Player(player), numbers, words)); }
+    };
+    odin_sure.onServerEvent.connect(take);
+    odin_loose.onServerEvent.connect(take);
+}
+#piece listen_to_server
+#use SHARED sure odin_sure
+#use SHARED loose odin_loose
+#need put_message
+#need runtime:call__nn
+#need shared
+function listen_to_server(heard: number, data: number): void {
+    const take = (channel: number, numbers: number[], words: string): void => { call__nn(heard, data, put_message(channel, 0, numbers, words)); };
+    odin_sure.onClientEvent.connect(take);
+    odin_loose.onClientEvent.connect(take);
+}
+#piece storage_number
+#use clay storage clay_storage
+function storage_number(key: number, key_count: number, fallback: number): number { return clay_storage.get<number>(text(key, key_count), fallback); }
+#piece storage_set_number
+#use clay storage clay_storage
+function storage_set_number(key: number, key_count: number, value: number): void { clay_storage.set<number>(text(key, key_count), value); }
+#piece storage_text
+#use clay storage clay_storage
+function storage_text(key: number, key_count: number, fallback: number, fallback_count: number): number { const out = room(8); put_text(clay_storage.get<string>(text(key, key_count), text(fallback, fallback_count)), out); return out; }
+#piece storage_set_text
+#use clay storage clay_storage
+function storage_set_text(key: number, key_count: number, value: number, value_count: number): void { clay_storage.set<string>(text(key, key_count), text(value, value_count)); }
+#piece animator_new
+#use clay Animator Animator
+#use clay AnimationMaskBone AnimationMaskBone
+#use clay AnimatorCondition AnimatorCondition
+#use clay AnimatorLayer AnimatorLayer
+#use clay AnimatorParameter AnimatorParameter
+#use clay AnimatorState AnimatorState
+#use clay AnimatorTransition AnimatorTransition
+#need things_Object3D
+#need things_Animator
+#need list_AnimationClip
+const text_at = (at: number): string => text(I32[at >> 2], I32[at + 4 >> 2]);
+const maybe_at = (at: number): number | undefined => (U8[at + 4] === 0 ? undefined : F32[at >> 2]);
+function parts_at<T>(at: number, size: number, part: (at: number) => T): T[] {
+    const out: T[] = [];
+    for (let i = 0; i < I32[at + 4 >> 2]; i += 1) { out.push(part(I32[at >> 2] + i * size)); }
+    return out;
+}
+function animator_parameter(at: number): AnimatorParameter {
+    const name = text_at(at);
+    const value = F32[at + 12 >> 2];
+    switch (I32[at + 8 >> 2]) {
+        case 0: return { type: "float", name, value };
+        case 1: return { type: "bool", name, value: value !== 0 };
+        default: return { type: "trigger", name };
+    }
+}
+function animator_state(at: number): AnimatorState {
+    const name = text_at(at);
+    const speed = maybe_at(at + 44) ?? 1;
+    const speedParameter = I32[at + 56 >> 2] === 0 ? undefined : text_at(at + 52);
+    if (I32[at + 24 >> 2] === 0) { return { name, speed, speedParameter, clip: text_at(at + 8), loop: U8[at + 16] === 0 }; }
+    if (I32[at + 32 >> 2] === 0) { return { name, speed, speedParameter, blend1D: { parameter: text_at(at + 20), clips: parts_at(at + 36, 16, (one: number) => ({ clip: text_at(one), threshold: F32[one + 8 >> 2] })) } }; }
+    return { name, speed, speedParameter, blend2D: { parameterX: text_at(at + 20), parameterY: text_at(at + 28), clips: parts_at(at + 36, 16, (one: number) => ({ clip: text_at(one), position: { x: F32[one + 8 >> 2], y: F32[one + 12 >> 2] } })) } };
+}
+function animator_condition(at: number): AnimatorCondition {
+    const parameter = text_at(at);
+    const value = F32[at + 12 >> 2];
+    switch (I32[at + 8 >> 2]) {
+        case 0: return { type: "float", parameter, op: "==", value };
+        case 1: return { type: "float", parameter, op: "!=", value };
+        case 2: return { type: "float", parameter, op: ">", value };
+        case 3: return { type: "float", parameter, op: "<", value };
+        case 4: return { type: "float", parameter, op: ">=", value };
+        case 5: return { type: "float", parameter, op: "<=", value };
+        case 6: return { type: "bool", parameter, value: value !== 0 };
+        default: return { type: "trigger", parameter };
+    }
+}
+function animator_transition(at: number): AnimatorTransition { return { from: text_at(at), to: text_at(at + 8), duration: F32[at + 16 >> 2], exitTime: maybe_at(at + 20), conditions: parts_at(at + 28, 16, animator_condition) }; }
+function animator_bone(at: number): AnimationMaskBone { return { bone: text_at(at), includeDescendants: U8[at + 8] === 0, position: maybe_at(at + 12), rotation: maybe_at(at + 20), scale: maybe_at(at + 28) }; }
+function animator_layer(at: number): AnimatorLayer {
+    return {
+        name: text_at(at), initialState: I32[at + 12 >> 2] === 0 ? undefined : text_at(at + 8), states: parts_at(at + 16, 60, animator_state), transitions: parts_at(at + 24, 36, animator_transition),
+        weight: maybe_at(at + 32), blendMode: U8[at + 40] === 0 ? "override" : "additive", mask: I32[at + 48 >> 2] === 0 ? undefined : { bones: parts_at(at + 44, 36, animator_bone) },
+    };
+}
+function animator_new(root: number, clips: number, clips_count: number, graph: number): number {
+    return keep_Animator(new Animator(things_Object3D[root]!, list_AnimationClip(clips, clips_count), {
+        parameters: parts_at(graph, 16, animator_parameter), layers: parts_at(graph + 8, 52, animator_layer),
+        rootMotion: I32[graph + 20 >> 2] === 0 ? undefined : { bone: text_at(graph + 16), translationX: U8[graph + 24] !== 0, translationY: U8[graph + 25] !== 0, translationZ: U8[graph + 26] !== 0, rotationY: U8[graph + 27] !== 0 },
+    }));
+}
