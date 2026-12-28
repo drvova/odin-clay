@@ -1,6 +1,6 @@
 package tool
 
-import "../bind"
+import "bind"
 import "core:fmt"
 import "core:os"
 import "core:slice"

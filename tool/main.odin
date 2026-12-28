@@ -1,8 +1,9 @@
 // The program odin-clay: looks things up in the bindings of the Clay engine, builds programs with them and keeps the bindings in step with the engine.
+// A package imports only packages below it, never one beside or above: `bind` and `translate` know nothing of each other, and what needs both is here.
 package tool
 
-import "../bind"
-import "../translate"
+import "bind"
+import "translate"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -146,7 +147,7 @@ build :: proc(o: Options) {
 	append(&command, self(), "translate", wasm, out, o.megabytes)
 	if prepares(fmt.tprintf("%s/%s", project, source)) {
 		memory := fmt.aprintf("%s\\program.memory", work)
-		must_run({"node", in_home("translate\\prepare.mjs"), wasm, memory}, "The program does not start")
+		must_run({"node", in_home("tool\\translate\\prepare.mjs"), wasm, memory}, "The program does not start")
 		append(&command, memory)
 	}
 	if o.unaligned { append(&command, "-unaligned") }

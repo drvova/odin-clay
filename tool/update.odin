@@ -1,7 +1,7 @@
 package tool
 
-import "../bind"
-import "../translate"
+import "bind"
+import "translate"
 import "core:fmt"
 import "core:hash"
 import "core:os"
@@ -79,7 +79,7 @@ update :: proc(o: Options) -> bool {
 
 // A newer generator may write the same declarations better.
 @(private = "file")
-GENERATOR := #load_directory("../bind")
+GENERATOR := #load_directory("bind")
 
 // Of the generator and of what is written by hand.
 sources_now :: proc() -> string {

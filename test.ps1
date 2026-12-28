@@ -63,6 +63,10 @@ $example = {
     & clay test play.test.ts --size 640x360 --timeout 25
     if ($LASTEXITCODE) { throw 'The example does not do what it should' }
 }
+# Odin itself refuses only circles.
+$sideways = Get-ChildItem tool -Recurse -Filter *.odin | Select-String '^\s*(foreign\s+)?import\b.*"\.\./', '#load\w*\("\.\./'
+if ($sideways) { $sideways | Out-String; throw 'A package of the program may use only what is below it' }
+'Every package uses only those below it'
 # The compiler uses other instructions when it does not optimise, and then core:hash reads numbers at odd addresses.
 function Find-Words([string[]]$Ask, [string]$Expected) {
     $said = (& .\odin-clay.exe @Ask) -join "`n"

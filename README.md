@@ -47,7 +47,7 @@ A new Clay should not need a new program:
 - `clay\rules.txt` holds what has to be known about Clay besides its declarations: its modules, which numbers are whole, types to take for others, texts to change before reading, and old names of what Clay renamed, so that programs need no change. The next `build` notices when it was changed and writes the bindings again.
 - A name stays in `clay\refused.txt` once it is there. To try it again with a newer Clay, take it out and run `update -force`.
 
-Only when Clay keeps its declarations in other files, or when a new kind of type should be more than left out, does `bind\` have to change.
+Only when Clay keeps its declarations in other files, or when a new kind of type should be more than left out, does `tool\bind\` have to change.
 
 - A class is a handle: `clay.Mesh{}` is none. A subclass goes where its parent is expected. The other way round ask first, `clay.is_mesh(object)`, and then write `clay.Mesh{object}`.
 - `mesh_new(...)` makes one, `mesh_material(m)` reads a field and `mesh_set_material(m, x)` writes it. Where TypeScript has several ways to call something, the others end in what they take or in a number.
