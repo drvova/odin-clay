@@ -9,12 +9,13 @@ import "core:strings"
 // - A jump out of several blocks stores the number of its goal in `b` and leaves one `while` after the other until it gets there.
 // - An i64 is a pair of numbers of 32 bits; a function that gives one leaves the upper half in `state.high`.
 // - Between two stores to memory, f32 arithmetic keeps the precision of f64. Results may therefore be more exact than Odin's own.
-// - i32 values are always kept signed.
+// - i32 values are always kept signed. An operator on bits, `| 0` too, takes a loop off the path on which Clay is fast, a comparison does not. So a
+//   sum that goes into a variable is cut only when it left the 32 bits.
 
 // A value on WebAssembly's stack, as an expression that has not been written yet. `reads`: the variables in it. `memory`: it also reads
 // memory or globals. `test`: `low` is true or false. `sum`: the same
-// before it is cut to 32 bits.
-Value :: struct { low, high: string, wide, test, memory: bool, reads: []string, sum: string }
+// before it is cut to 32 bits, and on which sides it may lie beyond them.
+Value :: struct { low, high: string, wide, test, memory: bool, reads: []string, sum: string, above, below: bool }
 
 Frame :: struct { op: Op, id, height, gives: int, wide, aimed, passed: bool }
 
@@ -32,6 +33,8 @@ Writer :: struct {
 	spilled:   int,
 	far:       bool, // `b` is needed
 	depth:     int, // of indentation
+	own:       Frame_Memory, // in a list, if it has a length
+	at:        int, // the instruction
 }
 
 Shape :: struct { aimed, passed: bool }
@@ -93,6 +96,12 @@ assign :: proc(w: ^Writer, to, v: Value) {
 		if low != to.low { line(w, to.low, " = ", low, ";") }
 		return
 	}
+	if v.sum != "" && !v.wide {
+		line(w, to.low, " = ", v.sum, ";")
+		above, below := fmt.tprintf("%s > 2147483647", to.low), fmt.tprintf("%s < -2147483648", to.low)
+		line(w, "if (", fmt.tprintf("%s || %s", above, below) if v.above && v.below else above if v.above else below, ") { ", to.low, " = ", to.low, " | 0; }")
+		return
+	}
 	if low != to.low { line(w, to.low, " = ", low, ";") }
 	if v.wide && high != to.high { line(w, to.high, " = ", high, ";") }
 }
@@ -102,6 +111,7 @@ keep :: proc(w: ^Writer, name: string) {
 	for i in 0 ..< len(w.stack) { if slice.contains(w.stack[i].reads, name) { settle(w, i) } }
 }
 keep_memory :: proc(w: ^Writer) { for i in 0 ..< len(w.stack) { if w.stack[i].memory { settle(w, i) } } }
+settle_sums :: proc(w: ^Writer, from: int) { for i in from ..< len(w.stack) { if w.stack[i].sum != "" && !w.stack[i].wide { settle(w, i) } } }
 settle_all :: proc(w: ^Writer) { for i in 0 ..< len(w.stack) { settle(w, i) } }
 
 push :: proc(w: ^Writer, v: Value) {
@@ -163,6 +173,10 @@ place :: proc(base: string, offset: i64, size: int) -> string {
 // Memory ends far below 2 GB, so a sum that is an address needs no cut to 32 bits. One that is none is refused by the view.
 address :: proc(a: Value) -> string { return a.sum if a.sum != "" else number(a) }
 
+// The list of the function's own, where the instruction reaches that.
+OWN :: "mOwn"
+view_of :: proc(w: ^Writer, view: string) -> string { return OWN if w.own.length > 0 && w.own.within[w.at] else view }
+
 load :: proc(w: ^Writer, it: Instruction, view: string, size: int) {
 	if 1 << uint(it.b) < size { // one that may lie across the elements of the view
 		a := pop_name(w)
@@ -171,7 +185,7 @@ load :: proc(w: ^Writer, it: Instruction, view: string, size: int) {
 		return
 	}
 	a := pop_any(w)
-	push(w, {low = fmt.aprintf("%s[%s]", view, place(address(a), it.a, size)), memory = true, reads = a.reads})
+	push(w, {low = fmt.aprintf("%s[%s]", view_of(w, view), place(address(a), it.a, size)), memory = true, reads = a.reads})
 }
 
 store :: proc(w: ^Writer, it: Instruction, view: string, size: int) {
@@ -185,7 +199,7 @@ store :: proc(w: ^Writer, it: Instruction, view: string, size: int) {
 	}
 	a := pop_any(w)
 	keep_memory(w)
-	line(w, view, "[", place(address(a), it.a, size), "] = ", number(v), ";")
+	line(w, view_of(w, view), "[", place(address(a), it.a, size), "] = ", number(v), ";")
 }
 
 literal :: proc(v: f64) -> string {
@@ -207,6 +221,7 @@ leave :: proc(w: ^Writer, depth: int) {
 	goal := aim(w, depth)
 	if len(w.frames) - 1 == depth { // out of the function
 		if goal.gives == 0 { line(w, "return;"); return }
+		settle_sums(w, len(w.stack) - 1)
 		v := w.stack[len(w.stack) - 1]
 		if goal.wide { line(w, "state.high = ", v.high, ";") }
 		line(w, "return ", number(v), ";")
@@ -247,8 +262,11 @@ shapes :: proc(code: []Instruction) -> []Shape {
 	return list[:]
 }
 
-write_function :: proc(m: ^Module, f: ^Function, name: string) -> string {
+// `alone`: a call never leads back to the function, so that all calls can share one list.
+write_function :: proc(m: ^Module, f: ^Function, name: string, alone: bool) -> string {
 	w := Writer{m = m, f = f, depth = 1}
+	code := f.code
+	if own, ok := frame_memory(m, f, alone); ok { w.own = own; code = own.code }
 	type := m.types[f.type]
 	kinds := slice.concatenate([][]Kind{type.takes, f.locals})
 	local := make([]Value, len(kinds)) // as expressions that read themselves
@@ -263,11 +281,12 @@ write_function :: proc(m: ^Module, f: ^Function, name: string) -> string {
 		}
 		local[i] = named(low, high)
 	}
-	shape := shapes(f.code)
+	shape := shapes(code)
 	opened, dead, dead_depth := 0, false, 0
 	gives_wide := len(type.gives) == 1 && type.gives[0] == .I64
 	append(&w.frames, Frame{op = .Block, gives = len(type.gives), wide = gives_wide})
-	for it in f.code {
+	for it, at in code {
+		w.at = at
 		if dead { // nothing here can be reached
 			#partial switch it.op {
 			case .Block, .Loop, .If: dead_depth += 1; opened += 1; continue
@@ -377,6 +396,7 @@ write_function :: proc(m: ^Module, f: ^Function, name: string) -> string {
 			list := make([dynamic]string)
 			if it.op == .Call_Indirect { called = fmt.aprintf("call_%s", signature_name(callee)); append(&list, number(index)) }
 			from := len(w.stack) - len(callee.takes)
+			settle_sums(&w, from)
 			for v in w.stack[from:] { append(&list, number(v)); if v.wide { append(&list, v.high) } }
 			resize(&w.stack, from)
 			keep_memory(&w)
@@ -414,11 +434,19 @@ write_function :: proc(m: ^Module, f: ^Function, name: string) -> string {
 		case .Memory_Copy, .Memory_Fill:
 			n, v, to := pop_any(&w), pop_any(&w), pop_any(&w)
 			keep_memory(&w)
+			if w.own.length > 0 && w.own.within[at] {
+				size := 8 if w.own.doubles else 4
+				from, end := place(address(to), 0, size), place(address(to), code[at - 1].a, size)
+				if it.op == .Memory_Fill { line(&w, OWN, ".fill(0, ", from, ", ", end, ");"); continue }
+				line(&w, "for (let i = 0; i < ", int(code[at - 1].a) / size, "; i += 1) { ", OWN, "[", from, " + i] = ", "F64" if w.own.doubles else "I32", "[", int(code[at - 2].a) / size, " + i]; }")
+				continue
+			}
 			line(&w, "memory_copy(" if it.op == .Memory_Copy else "memory_fill(", number(to), ", ", number(v), ", ", number(n), ");")
 		case: write_operation(&w, it)
 		}
 	}
 	b: strings.Builder
+	if w.own.length > 0 { fmt.sbprintf(&b, "const own_%s = new Array<number>(%d).fill(0);\n", name, w.own.length) }
 	fmt.sbprintf(&b, "// %s\nexport function %s(", f.name, name)
 	for p, i in parameters { fmt.sbprintf(&b, "%s%s: number", ", " if i > 0 else "", p) }
 	fmt.sbprintf(&b, "): %s {{\n", "number" if len(type.gives) == 1 else "void")
@@ -426,6 +454,7 @@ write_function :: proc(m: ^Module, f: ^Function, name: string) -> string {
 	for v in w.order { fmt.sbprintf(&b, "\tlet %s = 0;\n", v) }
 	if w.spilled > 0 { fmt.sbprintf(&b, "\tconst more = new Array<number>(%d).fill(0);\n", w.spilled) }
 	// A view that belongs to the function itself is reached in one step.
+	if w.own.length > 0 { fmt.sbprintf(&b, "\tconst %s = own_%s;\n", OWN, name) }
 	body := strings.to_string(w.out)
 	for view in ([]string{"U8", "I8", "U16", "I16", "I32", "F32", "F64"}) {
 		used := fmt.tprintf("%s[", view)

@@ -8,17 +8,22 @@ import "core:strings"
 
 // Puts together what a program needs of the engine.
 
+ANSWER_SIZE :: 128 // as in COMMON
+
 COMMON :: `// Written by odin-clay: do not edit. How values go between Odin and Clay.
 import { I32, RING, RING_SIZE, U8 } from "./memory";
 
 export const U32 = new Uint32Array(U8.buffer);
 export const NONE = -3.4028234663852886e38;
 export const NONE_WHOLE = -2147483648;
-let given = RING;
+// Where an answer of a known size goes. Odin copies it at once, before it asks for the next.
+export const ANSWER = RING;
+export const ANSWER_SIZE = 128;
+let given = RING + ANSWER_SIZE;
 // A place behind Odin's own memory for what goes to it. The places are used in turn.
 export function room(size: number): number {
-    if (size > RING_SIZE) { throw new Error("That is too large to be given to Odin at once"); }
-    if (given + size > RING + RING_SIZE) { given = RING; }
+    if (size > RING_SIZE - ANSWER_SIZE) { throw new Error("That is too large to be given to Odin at once"); }
+    if (given + size > RING + RING_SIZE) { given = RING + ANSWER_SIZE; }
     const at = given;
     given += Math.ceil(size / 16) * 16;
     return at;
@@ -179,7 +184,7 @@ put_together :: proc(asked, files: []string, folder, shared: string) -> (needs_s
 	PART :: 40 * 1024
 	order: [dynamic]^Piece
 	visit :: proc(name: string, order: ^[dynamic]^Piece) {
-		if strings.has_prefix(name, "runtime:") || name == "room" || name == "put_text" || name == "shared" { return }
+		if strings.has_prefix(name, "runtime:") || name == "room" || name == "ANSWER" || name == "put_text" || name == "shared" { return }
 		p, ok := pieces[name]
 		if !ok { fail("Nothing carries out", name, "- is it in clay\\pieces.txt or clay\\extra.txt?") }
 		if slice.contains(order[:], p) { return }
@@ -230,7 +235,7 @@ put_together :: proc(asked, files: []string, folder, shared: string) -> (needs_s
 	for &part, i in parts {
 		body := strings.to_string(part.body)
 		for name in ([]string{"F32", "F64", "I8", "I16", "I32", "U8", "U16", "text"}) { if uses_word(body, name) { add(&part, "./memory", name) } }
-		for name in ([]string{"NONE", "NONE_WHOLE", "U32", "put_text", "room"}) { if uses_word(body, name) { add(&part, "./clay_room", name) } }
+		for name in ([]string{"NONE", "NONE_WHOLE", "U32", "put_text", "room", "ANSWER"}) { if uses_word(body, name) { add(&part, "./clay_room", name) } }
 		out: strings.Builder
 		fmt.sbprintln(&out, "// Written by odin-clay: do not edit.")
 		modules, _ := slice.map_keys(part.imports)

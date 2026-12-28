@@ -8,12 +8,12 @@ Set-Location $PSScriptRoot
 if ($LASTEXITCODE) { throw 'The bindings cannot be brought up to date' }
 
 $translated = {
-    param($Root, $Odin, $Name, $Mode, $Options)
+    param($Root, $Odin, $Name, $Mode, $Options, $Checks)
     $ErrorActionPreference = 'Stop'
     Set-Location $Root
     $lab = Join-Path $Root "build\$Name"
     New-Item -ItemType Directory -Force $lab | Out-Null
-    & $Odin build test -target:js_wasm32 "-out:build\$Name.wasm" "-o:$Mode"
+    & $Odin build test -target:js_wasm32 "-out:build\$Name.wasm" "-o:$Mode" @Checks
     if ($LASTEXITCODE) { throw 'The test does not compile' }
     $expected = & node test\run.mjs "build\$Name.wasm"
     & .\odin-clay.exe translate "build\$Name.wasm" "$lab\odin" 16 @Options
@@ -25,7 +25,7 @@ $translated = {
     if (-not $printed) { throw 'Clay printed nothing' }
     $differences = Compare-Object $expected $printed -SyncWindow 0
     if ($differences) { $differences | Out-String; throw "Clay prints something else than node ($Mode $Options)" }
-    "Same $($printed.Count) lines with -o:$Mode $Options"
+    "Same $($printed.Count) lines with -o:$Mode $Options $Checks"
 }
 $bindings = {
     param($Root, $Odin)
@@ -88,9 +88,10 @@ foreach ($expected in 'lamp_new ::', 'lamp_brightness ::', 'lamp_turn ::', 'lamp
 }
 'Strange declarations cost only themselves'
 $jobs = @(
-    Start-Job $translated -ArgumentList $PSScriptRoot, $Odin, 'test_speed', 'speed', @()
-    Start-Job $translated -ArgumentList $PSScriptRoot, $Odin, 'test_unaligned', 'speed', @('-unaligned')
-    Start-Job $translated -ArgumentList $PSScriptRoot, $Odin, 'test_none', 'none', @('-unaligned')
+    Start-Job $translated -ArgumentList $PSScriptRoot, $Odin, 'test_speed', 'speed', @(), @()
+    Start-Job $translated -ArgumentList $PSScriptRoot, $Odin, 'test_unchecked', 'speed', @(), @('-no-bounds-check', '-no-type-assert') # as "odin-clay build" does
+    Start-Job $translated -ArgumentList $PSScriptRoot, $Odin, 'test_unaligned', 'speed', @('-unaligned'), @()
+    Start-Job $translated -ArgumentList $PSScriptRoot, $Odin, 'test_none', 'none', @('-unaligned'), @()
     Start-Job $bindings -ArgumentList $PSScriptRoot, $Odin
     Start-Job $network -ArgumentList $PSScriptRoot, $Odin
     Start-Job $example -ArgumentList $PSScriptRoot, $Odin

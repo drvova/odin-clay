@@ -21,6 +21,7 @@ write_operation :: proc(w: ^Writer, it: Instruction) {
 	case .I64_Load32_S: load(w, it, "I32", 4); extend(w, true)
 	case .I64_Load32_U: load(w, it, "I32", 4); extend(w, false)
 	case .I64_Load:
+		if w.own.length > 0 && w.own.within[w.at] && w.own.doubles { load(w, it, "F64", 8); return }
 		a := pop_name(w)
 		upper := it
 		upper.a += 4
@@ -38,6 +39,11 @@ write_operation :: proc(w: ^Writer, it: Instruction) {
 	case .I32_Store16, .I64_Store16: narrow(w); store(w, it, "U16", 2)
 	case .I64_Store32: narrow(w); store(w, it, "I32", 4)
 	case .I64_Store:
+		if w.own.length > 0 && w.own.within[w.at] && w.own.doubles {
+			if from := w.own.code[w.at - 1]; from.op == .I64_Const { pop_any(w); push(w, {low = literal(transmute(f64)from.a)}) } // else a copy
+			store(w, it, "F64", 8)
+			return
+		}
 		// Its first half must not change what the second is read from.
 		if w.stack[len(w.stack) - 1].memory { settle(w, len(w.stack) - 1) }
 		v := pop_any(w)
@@ -134,9 +140,9 @@ write_operation :: proc(w: ^Writer, it: Instruction) {
 	case .I32_Trunc_F32_U, .I32_Trunc_F64_U, .I32_Trunc_Sat_F32_U, .I32_Trunc_Sat_F64_U: unary(w, "whole_unsigned(%s)")
 	case .I64_Trunc_F32_S, .I64_Trunc_F64_S, .I64_Trunc_Sat_F32_S, .I64_Trunc_Sat_F64_S: helper(w, "wide_whole", 1, true)
 	case .I64_Trunc_F32_U, .I64_Trunc_F64_U, .I64_Trunc_Sat_F32_U, .I64_Trunc_Sat_F64_U: helper(w, "wide_whole_unsigned", 1, true)
-	case .F32_Convert_I32_S: unary(w, "Math.fround(%s)")
+	case .F32_Convert_I32_S: single(w, "-16777216", "%s")
 	case .F64_Convert_I32_S, .F64_Promote_F32: unary(w, "%s")
-	case .F32_Convert_I32_U: unary(w, "Math.fround(%s >>> 0)")
+	case .F32_Convert_I32_U: single(w, "0", "%s >>> 0")
 	case .F64_Convert_I32_U: unary(w, "(%s >>> 0)")
 	case .F32_Convert_I64_S, .F64_Convert_I64_S: helper(w, "wide_number", 1)
 	case .F32_Convert_I64_U, .F64_Convert_I64_U: helper(w, "wide_number_unsigned", 1)
@@ -156,10 +162,22 @@ write_operation :: proc(w: ^Writer, it: Instruction) {
 
 @(private = "file")
 sum :: proc(w: ^Writer, sign: string) {
-	b, a := w.stack[len(w.stack) - 1], w.stack[len(w.stack) - 2]
-	text := fmt.aprintf("(%s %s %s)", number(a), sign, number(b))
-	binary(w, fmt.aprintf("(%%s %s %%s | 0)", sign))
-	if v := &w.stack[len(w.stack) - 1]; len(v.low) > 0 && v.low[0] == '(' { v.sum = text }
+	b, a := pop_any(w), pop_any(w)
+	// f64 holds a sum of sums exactly, so one cut at the end does for all of them.
+	n, known := constant(address(b))
+	known &&= a.sum == ""
+	adds := (n >= 0) == (sign == "+")
+	push(w, {
+		low = fmt.aprintf("(%s %s %s | 0)", address(a), sign, address(b)), sum = fmt.aprintf("(%s %s %s)", address(a), sign, address(b)),
+		above = !known || adds, below = !known || !adds, memory = a.memory || b.memory, reads = both(a.reads, b.reads),
+	})
+}
+
+// i32 to f32. `Math.fround` takes Clay as long as several accesses to memory, and an f32 holds every whole number up to 2^24 as it is.
+@(private = "file")
+single :: proc(w: ^Writer, least, whole: string) {
+	v := pop_name(w)
+	push(w, {low = fmt.aprintf("(%s >= %s && %s <= 16777216 ? %s : Math.fround(%s))", v.low, least, v.low, v.low, fmt.tprintf(whole, v.low)), memory = v.memory, reads = v.reads})
 }
 
 // i32 to i64.
@@ -216,7 +234,14 @@ compare_unsigned :: proc(w: ^Writer, sign: string) {
 		if n, known := constant(number(v)); known && n >= 0 { return number(v) }
 		return fmt.aprintf("(%s >>> 0)", number(v))
 	}
-	b, a := pop_any(w), pop_any(w)
+	b := pop_any(w)
+	if n, known := constant(number(b)); known && n >= 0 { // told without an operator on bits
+		a := pop_name(w)
+		within := sign[0] == '<'
+		push(w, {low = fmt.aprintf("(%s %s 0 %s %s %s %d)", a.low, ">=" if within else "<", "&&" if within else "||", a.low, sign, n), test = true, memory = a.memory, reads = a.reads})
+		return
+	}
+	a := pop_any(w)
 	push(w, {low = fmt.aprintf("%s %s %s", unsigned(a), sign, unsigned(b)), test = true, memory = a.memory || b.memory, reads = both(a.reads, b.reads)})
 }
 

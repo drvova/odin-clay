@@ -149,9 +149,10 @@ typed_reader :: proc(name, at, count: string) -> string {
 	}
 	return fmt.aprintf("U8.slice(%s, %s + %s)", at, at, count)
 }
+// A place is divided, not shifted: all are multiples of the size, and Clay is slow in functions with only one or two operators on bits.
 floats :: proc(at: string, count: int) -> []string {
 	out := make([]string, count)
-	for &o, i in out { o = fmt.aprintf("F32[(%s) + %d >> 2]", at, i * 4) }
+	for &o, i in out { o = fmt.aprintf("F32[((%s) + %d) / 4]", at, i * 4) }
 	return out
 }
 // Without a list in between, as a program may place hundreds of things a frame. Odin keeps the columns one after another, `set` takes the rows.
@@ -163,7 +164,7 @@ matrix_from :: proc(s: Shape, at: string) -> string {
 		current = p
 		parts: [dynamic]string
 		for row in 0 ..< side { for column in 0 ..< side { append(&parts, fmt.aprintf("F32[place + %d]", column * side + row)) } }
-		p.code = fmt.aprintf("function %s(at: number): %s {{ const place = at >> 2; return new %s().set(%s); }}\n", out, ts_type(s), use_math(ts_type(s)), strings.join(parts[:], ", "))
+		p.code = fmt.aprintf("function %s(at: number): %s {{ const place = at / 4; return new %s().set(%s); }}\n", out, ts_type(s), use_math(ts_type(s)), strings.join(parts[:], ", "))
 		current = before
 	}
 	return fmt.aprintf("%s(%s)", need(out), at)
@@ -171,8 +172,8 @@ matrix_from :: proc(s: Shape, at: string) -> string {
 
 // What stands at an address in Odin's memory, as TypeScript has it.
 read :: proc(s: Shape, at: string) -> string {
-	whole := fmt.aprintf("I32[(%s) >> 2]", at)
-	more := fmt.aprintf("I32[(%s) + 4 >> 2]", at)
+	whole := fmt.aprintf("I32[(%s) / 4]", at)
+	more := fmt.aprintf("I32[((%s) + 4) / 4]", at)
 	if s.optional {
 		inner := s
 		empty := "null" if s.null else "undefined"
@@ -183,8 +184,8 @@ read :: proc(s: Shape, at: string) -> string {
 		return fmt.aprintf("(U8[(%s) + %d] === 0 ? %s : %s)", at, size, empty, read(inner, at))
 	}
 	#partial switch s.kind {
-	case .Number: return fmt.aprintf("F32[(%s) >> 2]", at)
-	case .Double: return fmt.aprintf("F64[(%s) >> 3]", at)
+	case .Number: return fmt.aprintf("F32[(%s) / 4]", at)
+	case .Double: return fmt.aprintf("F64[(%s) / 8]", at)
 	case .Integer: return whole
 	case .Paint: return fmt.aprintf("(%s >>> 0)", whole)
 	case .Bool: return fmt.aprintf("(U8[%s] !== 0)", at)
@@ -243,22 +244,22 @@ store :: proc(s: Shape, value, at: string, depth := 0) -> string {
 	case .Enum: return put("I32", at, 2, fmt.aprintf("%s(%s)", enum_from(s.name), value))
 	case .Class: return put("I32", at, 2, keep(s, fmt.aprintf("Array.isArray(%s) ? %s[0] : %s", value, value, value) if s.or_list else value))
 	case .Record:
-		inner := fmt.aprintf("{{ const start%d = %s(%d); %s I32[(%s) >> 2] = start%d; }}", depth, need("room"), s.record.size, store_record(s.record, "$one" if s.optional else value, fmt.aprintf("start%d", depth), depth + 1), at, depth)
+		inner := fmt.aprintf("{{ const start%d = %s(%d); %s I32[(%s) / 4] = start%d; }}", depth, need("room"), s.record.size, store_record(s.record, "$one" if s.optional else value, fmt.aprintf("start%d", depth), depth + 1), at, depth)
 		if !s.optional { return inner }
-		return fmt.aprintf("{{ const $one = %s; if ($one === undefined || $one === null) {{ I32[(%s) >> 2] = 0; }} else {{ %s }} }}", value, at, inner)
+		return fmt.aprintf("{{ const $one = %s; if ($one === undefined || $one === null) {{ I32[(%s) / 4] = 0; }} else {{ %s }} }}", value, at, inner)
 	case .Text: return fmt.aprintf("%s(%s%s, %s);", need("put_text"), value, " ?? \"\"" if s.optional else "", at)
 	case .Vec2, .Vec3, .Vec4, .Quat, .Euler, .Color:
 		b: strings.Builder
 		size, _ := layout(s)
 		AXES := [4]string{"x", "y", "z", "w"}
 		PAINTS := [4]string{"r", "g", "b", "a"}
-		for i in 0 ..< size / 4 { fmt.sbprintf(&b, "%sF32[(%s) + %d >> 2] = %s.%s;", " " if i > 0 else "", at, i * 4, value, PAINTS[i] if s.kind == .Color else AXES[i]) }
+		for i in 0 ..< size / 4 { fmt.sbprintf(&b, "%sF32[((%s) + %d) / 4] = %s.%s;", " " if i > 0 else "", at, i * 4, value, PAINTS[i] if s.kind == .Color else AXES[i]) }
 		return strings.to_string(b)
 	case .Mat3, .Mat4: return fmt.aprintf("F32.set(%s.toArray(), (%s) >> 2);", value, at)
 	case .Typed:
 		element := typed_element(s.name)
 		size := 4 if strings.has_suffix(element, "32") else 8 if element == "f64" else 2 if strings.has_suffix(element, "16") else 1
-		return fmt.aprintf("{{ const start%d = %s(%s.length * %d); %s.set(%s, start%d / %d); I32[(%s) >> 2] = start%d; I32[(%s) + 4 >> 2] = %s.length; }}", depth, need("room"), value, size, strings.to_upper(element), value, depth, size, at, depth, at, value)
+		return fmt.aprintf("{{ const start%d = %s(%s.length * %d); %s.set(%s, start%d / %d); I32[(%s) / 4] = start%d; I32[((%s) + 4) / 4] = %s.length; }}", depth, need("room"), value, size, strings.to_upper(element), value, depth, size, at, depth, at, value)
 	case .List:
 		e := s.element^
 		size, align := layout(e)
@@ -268,9 +269,9 @@ store :: proc(s: Shape, value, at: string, depth := 0) -> string {
 		list := fmt.aprintf("$list%d", depth) if s.optional else value
 		one, inside := fmt.aprintf("%s[i%d]", list, depth), fmt.aprintf("start%d + i%d * %d", depth, depth, size)
 		put := store_record(e.record, one, inside, depth + 1) if e.kind == .Record else store(e, one, inside, depth + 1)
-		whole := fmt.aprintf("{{ const start%d = %s(%s.length * %d); for (let i%d = 0; i%d < %s.length; i%d += 1) {{ %s }} I32[(%s) >> 2] = start%d; I32[(%s) + 4 >> 2] = %s.length; }}", depth, need("room"), list, size, depth, depth, list, depth, put, at, depth, at, list)
+		whole := fmt.aprintf("{{ const start%d = %s(%s.length * %d); for (let i%d = 0; i%d < %s.length; i%d += 1) {{ %s }} I32[(%s) / 4] = start%d; I32[((%s) + 4) / 4] = %s.length; }}", depth, need("room"), list, size, depth, depth, list, depth, put, at, depth, at, list)
 		if !s.optional { return whole }
-		return fmt.aprintf("{{ const %s = %s; if (%s === undefined || %s === null) {{ I32[(%s) + 4 >> 2] = 0; }} else %s }}", list, value, list, list, at, whole)
+		return fmt.aprintf("{{ const %s = %s; if (%s === undefined || %s === null) {{ I32[((%s) + 4) / 4] = 0; }} else %s }}", list, value, list, list, at, whole)
 	}
 	return ""
 }
@@ -342,8 +343,9 @@ one :: proc(s: Shape, value: string) -> string {
 	return fmt.aprintf("(%s ?? NONE_WHOLE)", value) if s.optional else value
 }
 
-// A parameter: how Odin declares it, what it passes on, and what TypeScript makes of that; `sure` where it is known to be given.
-Passed :: struct { odin, value, before: string, raw, given: [dynamic]string, ts, sure: string }
+// A parameter: how Odin declares it, what it passes on, and what TypeScript makes of that; `sure` where it is known to be given; `parts`: the
+// numbers of a vector.
+Passed :: struct { odin, value, before: string, raw, given: [dynamic]string, ts, sure, parts: string }
 pass :: proc(f: Field) -> Passed {
 	s, n := f.shape, f.odin
 	out: Passed
@@ -383,6 +385,7 @@ pass :: proc(f: Field) -> Passed {
 		number(&out, n, t, n)
 		fallback = "NONE2" if s.kind == .Vec2 else "NONE3"
 		out.ts = vector(s, fmt.aprintf("%s_x", n), fmt.aprintf("%s_y", n)) if s.kind == .Vec2 else vector(s, fmt.aprintf("%s_x", n), fmt.aprintf("%s_y", n), fmt.aprintf("%s_z", n))
+		out.parts = fmt.aprintf("%s_x, %s_y", n, n) if s.kind == .Vec2 else fmt.aprintf("%s_x, %s_y, %s_z", n, n, n)
 		if s.optional { out.ts = fmt.aprintf("(%s_x === NONE ? %s : %s)", n, empty, out.ts) }
 	case .Vec4, .Quat:
 		if s.optional {
@@ -394,6 +397,7 @@ pass :: proc(f: Field) -> Passed {
 		} else {
 			number(&out, n, t, n)
 			out.ts = vector(s, fmt.aprintf("%s_x", n), fmt.aprintf("%s_y", n), fmt.aprintf("%s_z", n), fmt.aprintf("%s_w", n))
+			out.parts = fmt.aprintf("%s_x, %s_y, %s_z, %s_w", n, n, n, n)
 		}
 	case .Mat3, .Mat4:
 		if s.optional { t, fallback = fmt.aprintf("^%s", t), "nil"; number(&out, n, "rawptr", n) } else { out.before = fmt.aprintf("%s := %s; ", n, n); number(&out, n, "rawptr", fmt.aprintf("&%s", n)) }
@@ -525,6 +529,7 @@ emit :: proc(name: string, params: []Field, call: string, gives: Shape, doc := "
 		append(&passed, ..v.given[:])
 		append(&ts, ..ts_params(f))
 		mark := fmt.aprintf("$%d$", i)
+		text, _ = strings.replace_all(text, fmt.tprintf("...%s", mark), v.parts)
 		text, _ = strings.replace_all(text, mark, v.ts)
 		for &l, k in more { l, _ = strings.replace_all(l, mark, v.sure if longer[k].param == i && v.sure != "" else v.ts); if longer[k].param == i { conditions[k] = given(f) } }
 	}
@@ -559,7 +564,7 @@ emit :: proc(name: string, params: []Field, call: string, gives: Shape, doc := "
 		size, _ := layout(g)
 		if g.kind == .Record { size = g.record.size }
 		put := store_record(g.record, "$got", "$out") if g.kind == .Record else store(inner, "$got", "$out")
-		returned = fmt.aprintf("const $got = %s;%s const $out = %s(%d); %s return $out;", text, " if ($got === undefined || $got === null) { return 0; }" if g.optional else "", need("room"), size, put)
+		returned = fmt.aprintf("const $got = %s;%s const $out = %s; %s return $out;", text, " if ($got === undefined || $got === null) { return 0; }" if g.optional else "", need("ANSWER") if size <= ANSWER_SIZE else fmt.aprintf("%s(%d)", need("room"), size), put)
 		t := bare_type(g)
 		raw_result = fmt.aprintf(" -> ^%s", t)
 		if g.optional { odin_result, wrap = fmt.aprintf(" -> (value: %s, ok: bool) #optional_ok", t), fmt.aprintf("got := %s; if got == nil {{ return }}; return got^, true", raw_call) } else { odin_result, wrap = fmt.aprintf(" -> %s", t), fmt.aprintf("return %s^", raw_call) }
@@ -719,10 +724,24 @@ emit_member :: proc(m: Member, name, path: string, self: ^Decl, env: map[string]
 		switch {
 		case m.kind == .Getter && settable: return // the setter comes too
 		case (m.readonly || m.kind == .Getter) && !mutable: return
-		case m.readonly || m.kind == .Getter: append(&base, field); emit(set, base[:], fmt.aprintf("%s.copy(%s)", target, value), {kind = .Void}, "", uses)
+		case m.readonly || m.kind == .Getter: append(&base, field); emit(set, base[:], fmt.aprintf("%s.set(...%s)" if takes_parts(m.type, s.kind) else "%s.copy(%s)", target, value), {kind = .Void}, "", uses)
 		case: append(&base, field); emit(set, base[:], fmt.aprintf("%s = %s", target, value), {kind = .Void}, "", uses)
 		}
 	}
+}
+
+// Whether a vector has a method `set` that takes its numbers, which spares making another vector to copy from. A new Euler or Color is more than
+// its numbers: an order, a colour space.
+takes_parts :: proc(t: ^Type, kind: Kind) -> bool {
+	count := 2 if kind == .Vec2 else 3 if kind == .Vec3 else 4 if kind == .Vec4 || kind == .Quat else 0
+	if count == 0 || t.kind != .Name { return false }
+	for m in members_of(lookup(t)) {
+		if m.kind != .Method || m.name != "set" || m.static || m.func == nil || len(m.func.params) < count { continue }
+		fits := true
+		for p, i in m.func.params { if p.rest || (i < count && (p.type == nil || p.type.kind != .Name || p.type.name != "number")) || (i >= count && !p.optional) { fits = false } }
+		if fits { return true }
+	}
+	return false
 }
 
 // What forgets a handle to an object of the class `d`, which has no ancestor.

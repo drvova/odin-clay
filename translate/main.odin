@@ -274,6 +274,7 @@ run :: proc(args: []string) {
 	PART :: 48 * 1024
 	parts: [dynamic]File
 	count := 0
+	alone := make([]u8, len(m.functions))
 	for group in in_order(&m, used) {
 		if len(parts) == 0 || strings.builder_len(parts[len(parts) - 1].text) > PART { append(&parts, File{name = fmt.aprintf("part%d", len(parts) + 1)}) }
 		part := &parts[len(parts) - 1]
@@ -281,7 +282,7 @@ run :: proc(args: []string) {
 			name := function_name(&m, f + len(m.imports))
 			if name in home { fail("Call the export something else, the translation has that name itself:", name) }
 			home[name] = part.name
-			strings.write_string(&part.text, write_function(&m, &m.functions[f], name))
+			strings.write_string(&part.text, write_function(&m, &m.functions[f], name, never_returns_to(&m, f, alone)))
 			count += 1
 		}
 	}

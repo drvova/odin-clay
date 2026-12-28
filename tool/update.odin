@@ -20,15 +20,15 @@ Refusal :: struct { name, problem: string }
 // Gives whether there was anything to do.
 update :: proc(o: Options) -> bool {
 	version := version_of(o)
-	// The version, and a number for what is written by hand.
+	// The version, and a number for all else that the bindings come from.
 	before, by := "", ""
 	if text, problem := os.read_entire_file(in_home("clay\\version.txt"), context.allocator); problem == nil {
 		lines := strings.split_lines(string(text))
 		before = lines[0]
 		if len(lines) > 1 { by = lines[1] }
 	}
-	if before == version && by == by_hand_now() && !o.force { return false }
-	fmt.println("Writing the bindings for", version, fmt.tprintf("(they were for %s)", before) if before != "" && before != version else "(what is written by hand has changed)" if before != "" && by != by_hand_now() else "")
+	if before == version && by == sources_now() && !o.force { return false }
+	fmt.println("Writing the bindings for", version, fmt.tprintf("(they were for %s)", before) if before != "" && before != version else "(what makes them has changed)" if before != "" && by != sources_now() else "")
 
 	new := in_home("build\\bindings")
 	os.remove_all(new)
@@ -64,7 +64,7 @@ update :: proc(o: Options) -> bool {
 	for names, i in elsewhere { for name in names { fmt.sbprintln(&sides, name, SIDES[1 - i]) } }
 	for name in broken { fmt.sbprintln(&sides, name, "neither") }
 	bind.save(fmt.tprintf("%s\\sides.txt", new), strings.to_string(sides))
-	bind.save(fmt.tprintf("%s\\version.txt", new), fmt.tprintf("%s\n%s\n", version, by_hand_now()))
+	bind.save(fmt.tprintf("%s\\version.txt", new), fmt.tprintf("%s\n%s\n", version, sources_now()))
 
 	if before != "" {
 		lost, all := report(entries_of(in_home("clay")), entries_of(new))
@@ -77,8 +77,14 @@ update :: proc(o: Options) -> bool {
 	return true
 }
 
-by_hand_now :: proc() -> string {
+// A newer generator may write the same declarations better.
+@(private = "file")
+GENERATOR := #load_directory("../bind")
+
+// Of the generator and of what is written by hand.
+sources_now :: proc() -> string {
 	sum: u64 = hash.fnv64a(nil)
+	for file in GENERATOR { sum = hash.fnv64a(file.data, sum) }
 	for file in ([]string{"extra.odin", "extra.txt", "rules.txt"}) { sum = hash.fnv64a(transmute([]u8)bind.must_read(in_home(fmt.tprintf("clay\\%s", file))), sum) }
 	return fmt.aprintf("%x", sum)
 }
