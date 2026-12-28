@@ -37,7 +37,7 @@ One program does everything. `.\make.ps1` builds it, `odin-clay.exe` without arg
 
 ## The engine in Odin
 
-`import "../odin-clay/clay"` gives all that Clay offers to TypeScript, except what `clay\missing.txt` lists. Only what a program uses ends up in it. They come from Clay's declarations alone, and neither they nor the toolkit know anything of the projects that use them. Odin's compiler reads the generated files in `clay\`; a person or an agent asks the program.
+`import "../odin-clay/clay"` gives all that Clay offers to TypeScript, except what `clay\missing.txt` lists. Only what a program uses ends up in it. A call that is a single statement in TypeScript stands in the translated program itself; only one that has more to do, such as filling in what was left out, is a function. They come from Clay's declarations alone, and neither they nor the toolkit know anything of the projects that use them. Odin's compiler reads the generated files in `clay\`; a person or an agent asks the program.
 
 `build` looks which Clay is installed. After an update of Clay it first writes the bindings again, from the declarations that this Clay has, and lets both compilers go through every procedure, for clients and for servers (half a minute). It says what is gone, changed and new. What Clay declares but its own compiler does not take goes into `clay\refused.txt` and is left out. The old bindings stay until the new ones have passed; `-old` builds with them meanwhile. If more than a tenth would be gone, it keeps the old ones and says so.
 

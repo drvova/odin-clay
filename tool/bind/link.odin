@@ -44,6 +44,11 @@ export function put_text(value: string, at: number): void {
 }
 `
 
+// What any piece may name without saying so.
+OF_MEMORY := []string{"F32", "F64", "I8", "I16", "I32", "U8", "U16", "text"}
+OF_ROOM := []string{"NONE", "NONE_WHOLE", "U32", "put_text", "room", "ANSWER"}
+module_of_common :: proc(name: string) -> string { return "./memory" if slice.contains(OF_MEMORY, name) else "./clay_room" if slice.contains(OF_ROOM, name) else "" }
+
 read_pieces :: proc(path: string) {
 	rest := must_read(path)
 	p: ^Piece
@@ -131,26 +136,29 @@ export const loose = new UnreliableRemoteEvent<(channel: number, numbers: number
 link :: proc(project, output, source: string, lists: []string) {
 	for l in lists { read_pieces(l) }
 	out := fmt.aprintf("%s/%s", project, output)
-	asked: [dynamic]string
+	asked, needed: [dynamic]string
+	program: [dynamic]Program_File
 	entries, _ := os.read_all_directory_by_path(out, context.allocator)
 	for e in entries {
 		if !strings.has_suffix(e.name, ".ts") || strings.has_prefix(e.name, "clay") { continue }
-		text := must_read(e.fullpath)
-		for line in strings.split_lines_iterator(&text) {
-			if !strings.has_prefix(line, "import {") || !strings.has_suffix(line, "from \"./clay\";") { continue }
-			names := line[len("import {"):strings.index_byte(line, '}')]
-			for n in strings.split(names, ",") { w := strings.fields(n)[0]; if !slice.contains(asked[:], w) { append(&asked, w) } }
-		}
+		if !strings.contains(must_read(e.fullpath), "from \"./clay\";") { continue }
+		f := read_program(e.fullpath)
+		for n in f.imports.names[FROM_CLAY] { w := strings.fields(n)[0]; if !slice.contains(asked[:], w) { append(&asked, w) } }
+		for n in f.needs { if !slice.contains(needed[:], n) { append(&needed, n) } }
+		append(&program, f)
 	}
-	if len(asked) == 0 { return }
+	if len(program) == 0 { return }
 	slice.sort(asked[:])
+	slice.sort(needed[:])
 	files, seen: [dynamic]string
 	find_files(fmt.aprintf("%s/%s", project, source), &seen, &files)
 	slice.sort(files[:])
 	up := strings.repeat("../", strings.count(strings.trim_suffix(output, "/"), "/") + 1)
 	online := strings.contains(must_read(fmt.tprintf("%s/clay.json", project)), "\"multiplayer\"")
-	if put_together(asked[:], files[:], out, fmt.aprintf("%ssrc/shared/odin", up) if online else "") { save(fmt.tprintf("%s/src/shared/odin.ts", project), SHARED + "\n" + DATA) }
-	fmt.println("Bound", len(asked), "calls of the engine and", len(files), "files")
+	home, needs_shared := put_together(asked[:], needed[:], files[:], out, fmt.aprintf("%ssrc/shared/odin", up) if online else "")
+	if needs_shared { save(fmt.tprintf("%s/src/shared/odin.ts", project), SHARED + "\n" + DATA) }
+	for &f in program { write_program(&f, home) }
+	fmt.println("Bound", len(asked), "functions for the engine and", len(files), "files; the other calls go straight to it")
 }
 
 // What a piece declares: its first words, and what a table brings with it.
@@ -179,8 +187,8 @@ uses_word :: proc(code, word: string) -> bool {
 
 // Writes clay.ts, which shows all that is asked for, clay_room.ts and as many files clay1.ts ... with the pieces as Clay takes to turn them into
 // machine code. Gives whether the pieces need `shared`: a file in src/shared, the only place in a multiplayer project for messages and for what
-// objects carry. It is "" in other projects.
-put_together :: proc(asked, files: []string, folder, shared: string) -> (needs_shared: bool) {
+// objects carry. It is "" in other projects. `direct`: pieces that the program names itself. `home` tells which file declares a name.
+put_together :: proc(asked, direct, files: []string, folder, shared: string) -> (home: map[string]int, needs_shared: bool) {
 	PART :: 40 * 1024
 	order: [dynamic]^Piece
 	visit :: proc(name: string, order: ^[dynamic]^Piece) {
@@ -192,7 +200,9 @@ put_together :: proc(asked, files: []string, folder, shared: string) -> (needs_s
 		if !slice.contains(order[:], p) { append(order, p) }
 	}
 	for name in asked { visit(name, &order) }
+	for name in direct { visit(name, &order) }
 	needed := make(map[string]bool)
+	for name in direct { needed[name] = true }
 	for p in order { for n in p.needs { needed[n] = true } }
 	// Clay's compiler mixes a function up with one of its own that has the same name, such as player_load_character.
 	inside :: proc(name: string) -> string { return fmt.aprintf("odin_%s", name) }
@@ -203,7 +213,7 @@ put_together :: proc(asked, files: []string, folder, shared: string) -> (needs_s
 		if !slice.contains(part.imports[module][:], text) { append(&part.imports[module], text) }
 	}
 	parts: [dynamic]Part
-	home := make(map[string]int) // the part that declares a name
+	home = make(map[string]int)
 	shown := make(map[int][dynamic]string)
 	for p in order {
 		text: strings.Builder
@@ -234,8 +244,8 @@ put_together :: proc(asked, files: []string, folder, shared: string) -> (needs_s
 	fmt.sbprintln(&index, "// Written by odin-clay: do not edit. What the Odin program asks of Clay.")
 	for &part, i in parts {
 		body := strings.to_string(part.body)
-		for name in ([]string{"F32", "F64", "I8", "I16", "I32", "U8", "U16", "text"}) { if uses_word(body, name) { add(&part, "./memory", name) } }
-		for name in ([]string{"NONE", "NONE_WHOLE", "U32", "put_text", "room", "ANSWER"}) { if uses_word(body, name) { add(&part, "./clay_room", name) } }
+		for name in OF_MEMORY { if uses_word(body, name) { add(&part, "./memory", name) } }
+		for name in OF_ROOM { if uses_word(body, name) { add(&part, "./clay_room", name) } }
 		out: strings.Builder
 		fmt.sbprintln(&out, "// Written by odin-clay: do not edit.")
 		modules, _ := slice.map_keys(part.imports)
@@ -271,7 +281,7 @@ check :: proc(output: string, lists, skip: []string) {
 		for n in p.needs { if strings.has_prefix(n, "runtime:") { calls[n[8:]] = true } }
 		append(&asked, p.name)
 	}
-	put_together(asked[:], {"assets/a.glb", "assets/a.png", "assets/a.wav", "assets/a.hdr", "assets/a.mp4"}, output, "../shared/odin")
+	put_together(asked[:], {}, {"assets/a.glb", "assets/a.png", "assets/a.wav", "assets/a.hdr", "assets/a.mp4"}, output, "../shared/odin")
 	save(fmt.tprintf("%s/../shared/odin.ts", output), SHARED + "\n" + DATA)
 	runtime: strings.Builder
 	for name in calls {
