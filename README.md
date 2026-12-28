@@ -59,11 +59,30 @@ Only when Clay keeps its declarations in other files, or when a new kind of type
 
 ## Limits
 
-- It is slower than Odin itself. What takes 0.06 ms as WebAssembly took 2.9 ms in Clay in one large project; without Clay's machine code, 11 ms. Keep heavy loops in `prepare`, or spread them over frames: Clay stops a call after two seconds.
+- It is much slower than Odin itself, see [Speed](#speed). Keep heavy loops in `prepare`, or spread them over frames: Clay stops a call after two seconds.
 - Clay turns only files up to a certain size into machine code. The output is split for that, but procedures that call one another in a circle cannot be: of `core:fmt` a part stays slow. `clay compile --explain` lists such files in `native-failures.txt`.
 - A number must lie at a multiple of its size, as it does unless a pointer or slice is cast from bytes. Otherwise the program stops with "typed array index out of bounds or not an integer". Read such numbers with `intrinsics.unaligned_load`, or build with `-unaligned` if a library does it (`core:hash` does); every access to memory then takes longer.
 - `f32` arithmetic is done in `f64` and rounded when it is stored, so results may differ in the last digits. Do not compare floats for equality.
 - No threads, SIMD, files or C libraries, and no imports of memory or tables.
+
+## Speed
+
+    .\bench.ps1
+
+It does the same work in Odin and in TypeScript, in Clay and outside, checks that all come to the same results, and takes half a minute. The TypeScript is written by hand, step by step like the Odin. Milliseconds, the median, on a Ryzen 7 8745HX with Clay 0.5.10 and node 24:
+
+| Work | Odin, native | Odin, WebAssembly in node | JavaScript in node | Odin in Clay | TypeScript in Clay | Odin / TypeScript in Clay |
+|---|---:|---:|---:|---:|---:|---:|
+| calls | 0.13 | 0.27 | 0.60 | 3.85 | 3.20 | 1.20 |
+| sieve | 0.43 | 0.51 | 0.89 | 15.99 | 11.68 | 1.37 |
+| hash | 0.56 | 0.63 | 0.64 | 6.21 | 7.91 | 0.78 |
+| bodies | 0.26 | 0.26 | 0.31 | 9.81 | 1.99 | 4.93 |
+| matrix | 0.20 | 0.21 | 0.35 | 8.42 | 8.68 | 0.97 |
+| sort | 0.88 | 0.51 | 1.10 | 24.21 | 26.38 | 0.92 |
+| map | 0.32 | 0.19 | 0.41 | 17.26 | 0.76 | 22.67 |
+| engine | - | - | - | 0.66 | 0.19 | 3.51 |
+
+In Clay, Odin is about as fast as TypeScript where both work on arrays and whole numbers. It is slower with records of `f64`, with calls of the engine (`engine` moves 1000 objects and reads where they are), and far slower with Odin's `map`: use arrays in what runs every frame.
 
 ## Test
 
