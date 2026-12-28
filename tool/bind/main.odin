@@ -33,7 +33,7 @@ run :: proc(args: []string) {
 	// Said aloud, as much would be missing.
 	for part in parts { if part.module != "" && !strings.has_suffix(part.module, "/") && module_of(nil, part.module) not_in scopes { fmt.println("clay\\rules.txt has the module", part.module, "but this Clay does not") } }
 	for name in strings.fields(must_read(args[3])) { refused[name] = true }
-	for name in ([]string{"NONE", "NONE2", "NONE3", "NONE_WHOLE", "Option", "Vec2", "Vec3", "Vec4", "Mat3", "Mat4", "release", "animator_new"}) { used_names[name] = "the package" }
+	for name in ([]string{"NONE", "NONE2", "NONE3", "NONE_WHOLE", "Option", "Vec2", "Vec3", "Vec4", "Mat3", "Mat4", "release"}) { used_names[name] = "the package" }
 
 	Listed :: struct { part: Part, module: string, e: Export }
 	all: [dynamic]Listed
@@ -86,6 +86,8 @@ run :: proc(args: []string) {
 			#partial switch d.kind {
 			case .Const, .Namespace: emit_const(d)
 			case .Function:
+				if done[d] { continue } // another module offers it too
+				done[d] = true
 				p := public[d]
 				t := fmt.aprintf("%s%s", p.prefix, p.name)
 				own := snake(t) if p.module != "" else fmt.aprintf("the_%s", snake(t))
@@ -100,6 +102,8 @@ run :: proc(args: []string) {
 		for c in classes { if !done[c] { if _, asked := pieces[fmt.tprintf("things_%s", type_name(root(c)))]; asked { again = true; emit_with_parents(c, classes[:], &done) } } }
 	}
 
+	offered := 0
+	for d in done { if d.kind != .Function { offered += 1 } }
 	b := &bodies
 	fmt.sbprint(b, HEAD)
 	for e in enum_order {
@@ -110,6 +114,12 @@ run :: proc(args: []string) {
 	}
 	for r in record_order {
 		if r.bad != "" { continue }
+		if r.kinds != nil {
+			fmt.sbprintf(b, "%s :: union {{\n", r.name)
+			for k in r.kinds { fmt.sbprintf(b, "\t%s,\n", k.name) }
+			fmt.sbprintf(b, "}}\n#assert(size_of(%s) == %d && intrinsics.type_union_tag_offset(%s) == %d)\n", r.name, r.size, r.name, kind_place(r))
+			continue
+		}
 		fmt.sbprintf(b, "%s :: struct {{\n", r.name)
 		for f in r.fields { fmt.sbprintf(b, "\t%s: %s,\n", f.odin, field_type(f.shape)) }
 		fmt.sbprintf(b, "}}\n#assert(size_of(%s) == %d)\n", r.name, r.size)
@@ -133,8 +143,8 @@ run :: proc(args: []string) {
 		fmt.sbprint(&list, p.code)
 	}
 	save(fmt.tprintf("%s/pieces.txt", folder), strings.to_string(list))
-	save(fmt.tprintf("%s/missing.txt", folder), fmt.tprintf("What Clay offers and api.odin does not, and why. Most of it is what Odin has itself.\n\n%s\n", strings.join(missing[:], "\n")))
-	fmt.println(len(done), "classes,", procedures, "procedures,", len(record_order), "records,", len(enum_order), "enumerations;", len(missing), "left out")
+	save(fmt.tprintf("%s/missing.txt", folder), fmt.tprintf("What Clay offers and api.odin does not, and why. Most of it is what Odin has itself.\n\n%s\n\nWhat api.odin offers, but without a part that may be left out.\n\n%s\n", strings.join(missing[:], "\n"), strings.join(partly[:], "\n")))
+	fmt.println(offered, "classes,", procedures, "procedures,", len(record_order), "records,", len(enum_order), "enumerations;", len(missing), "left out,", len(partly), "optional parts too")
 }
 
 save :: proc(path, text: string) { if problem := os.write_entire_file(path, transmute([]u8)text); problem != nil { fail("Cannot write", path) } }
@@ -147,6 +157,7 @@ HEAD :: `// Written by odin-clay from the declarations that Clay ships: all of i
 // A callback runs without a context and gets the pointer that was passed after it; what is not a number comes to it by pointer.
 package clay
 
+import "base:intrinsics"
 foreign import engine "clay"
 
 Vec2 :: [2]f32

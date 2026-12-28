@@ -51,6 +51,7 @@ entries_of :: proc(folder: string) -> []Entry {
 				if strings.has_prefix(value, "struct { handle: i32 }") { e.kind = .Class }
 				if e.kind == .Class { class = e.name; e.class = "" }
 				e.text = whole(line, &rest)
+			case strings.has_prefix(value, "union"): e.kind = .Record; e.text = whole(line, &rest)
 			case strings.has_prefix(value, "enum"): e.kind = .Enum; e.text = whole(line, &rest)
 			case strings.contains(value, "proc \"contextless\" ("):
 				e.kind = .Procedure

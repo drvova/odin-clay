@@ -18,4 +18,6 @@ declare module "clay" {
     export type Broken = @@ { a: number } @@;
     export function last(b: Broken): void;
     export function count_all(): number;
+    export type Shape = { kind: "round"; radius: number } | { kind: "flat"; width: number; name?: string };
+    export function draw(shape: Shape): void;
 }

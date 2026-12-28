@@ -17,6 +17,8 @@ odin: strings.Builder // the procedures
 raws: strings.Builder // what they call
 missing: [dynamic]string
 refused: map[string]bool // what `clay check` did not take
+BARE :: "*" // after a name in refused.txt: not without its optional parameters either
+bared: string // the call that is written without them now
 
 piece :: proc(name: string) -> (^Piece, bool) {
 	if p, ok := pieces[name]; ok { return p, false }
@@ -88,8 +90,10 @@ choice :: proc(s: Shape) -> string {
 }
 list_reader :: proc(s: Shape) -> string {
 	e := s.element^
-	base := bare_type(e)
-	out := fmt.aprintf("list_%s%s", base, "_plain" if e.literal else "")
+	inmost := e
+	for inmost.kind == .List { inmost = inmost.element^ }
+	base, _ := strings.replace_all(bare_type(e), "[]", "list_")
+	out := fmt.aprintf("list_%s%s", base, "_plain" if inmost.literal else "")
 	if p, fresh := piece(out); fresh {
 		before := current
 		current = p
@@ -106,6 +110,7 @@ ts_written :: proc(s: Shape) -> string {
 	t := ts_type(s)
 	#partial switch s.kind {
 	case .Class: use_class(s.decl)
+	case .List: ts_written(s.element^)
 	case .Vec2, .Vec3, .Vec4, .Quat, .Euler, .Color, .Mat3, .Mat4: if !s.literal { use_math(t) }
 	case .Record: for d, p in public { if local_type(p) == t { _ = d; use(p); break } }
 	}
@@ -206,21 +211,30 @@ read :: proc(s: Shape, at: string) -> string {
 }
 key :: proc(name: string) -> string { for c in transmute([]u8)name { if !is_word(c) { return fmt.aprintf("\"%s\"", name) } }; return name }
 read_record :: proc(r: ^Record, at: string) -> string {
-	if r.type_text == "" { return write_record(r, at) }
+	if r.type_text == "" { return write_record(r, at) } // never one with kinds
 	// Written in place, a large one makes Clay's compiler fail inside of a condition.
 	name := fmt.aprintf("read_%s", r.name)
 	if p, fresh := piece(name); fresh {
 		before := current
 		current = p
-		p.code = fmt.aprintf("function %s(at: number): %s {{ return %s; }}\n", name, ts_written({kind = .Record, record = r}), write_record(r, "at"))
+		type := ts_written({kind = .Record, record = r})
+		if r.kinds == nil { p.code = fmt.aprintf("function %s(at: number): %s {{ return %s; }}\n", name, type, write_record(r, "at")) } else {
+			b: strings.Builder
+			fmt.sbprintf(&b, "function %s(at: number): %s {{\n    switch (U8[at + %d]) {{\n", name, type, kind_place(r))
+			for k, i in r.kinds { fmt.sbprintf(&b, "        case %d: return %s;\n", i + 1, write_record(k, "at")) }
+			fmt.sbprintf(&b, "        default: throw new Error(\"The %s is of no kind\");\n    }}\n}}\n", r.name)
+			p.code = strings.to_string(b)
+		}
 		current = before
 	}
 	return fmt.aprintf("%s(%s)", need(name), at)
 }
 write_record :: proc(r: ^Record, at: string) -> string {
+	if r.kinds != nil { return read_record(r, at) }
 	b: strings.Builder
 	strings.write_string(&b, "{ ")
-	for f, i in r.fields { fmt.sbprintf(&b, "%s%s: %s", ", " if i > 0 else "", key(f.name), read(f.shape, fmt.tprintf("%s + %d", at, f.offset))) }
+	for m, i in r.fixed { fmt.sbprintf(&b, "%s%s: %s", ", " if i > 0 else "", key(m.name), fmt.tprintf("\"%s\"", m.type.name) if m.type.kind == .Text else m.type.name) }
+	for f, i in r.fields { fmt.sbprintf(&b, "%s%s: %s", ", " if i > 0 || len(r.fixed) > 0 else "", key(f.name), read(f.shape, fmt.tprintf("%s + %d", at, f.offset))) }
 	strings.write_string(&b, " }")
 	return strings.to_string(b)
 }
@@ -277,6 +291,17 @@ store :: proc(s: Shape, value, at: string, depth := 0) -> string {
 }
 store_record :: proc(r: ^Record, value, at: string, depth := 0) -> string {
 	b: strings.Builder
+	if r.kinds != nil {
+		place := kind_place(r)
+		fmt.sbprintf(&b, "U8[(%s) + %d] = 0; switch (%s.%s) {{", at, place, value, r.tag)
+		for k, i in r.kinds {
+			text := ""
+			for m in k.fixed { if m.name == r.tag { text = m.type.name } }
+			fmt.sbprintf(&b, " case \"%s\": {{ %s U8[(%s) + %d] = %d; break; }}", text, store_record(k, value, at, depth), at, place, i + 1)
+		}
+		strings.write_string(&b, " }")
+		return strings.to_string(b)
+	}
 	for f, i in r.fields { fmt.sbprintf(&b, "%s%s", " " if i > 0 else "", store(f.shape, fmt.aprintf("%s.%s", value, f.name), fmt.aprintf("%s + %d", at, f.offset), depth)) }
 	return strings.to_string(b)
 }
@@ -505,7 +530,7 @@ emit :: proc(name: string, params: []Field, call: string, gives: Shape, doc := "
 		if used_names[name] == owner { return }
 		name = fmt.aprintf("%s_%d", own, n)
 	}
-	if name in refused { append(&missing, fmt.aprintf("%s: a compiler does not take it", name)); return }
+	if name in refused && name != bared { append(&missing, fmt.aprintf("%s: a compiler does not take it", name)); return }
 	used_names[name] = owner
 	procedures += 1
 	p, _ := piece(name)
@@ -587,6 +612,9 @@ emit :: proc(name: string, params: []Field, call: string, gives: Shape, doc := "
 }
 
 lose :: proc(name, why: string) { append(&missing, fmt.aprintf("%s: %s", name, why)) }
+// `name` is there, but not all that may be given to it.
+lose_part :: proc(name, part: string, s: Shape, t: ^Type) { if s.kind != .Void { append(&partly, fmt.aprintf("%s: %s is %s", name, part, describe(t))) } }
+partly: [dynamic]string
 
 describe :: proc(t: ^Type) -> string {
 	if t == nil { return "no type" }
@@ -608,6 +636,9 @@ emit_call :: proc(name, target: string, f: ^Func, self: ^Decl, env: map[string]^
 	for g in f.generics { p.env[g.name] = g.default if g.default != nil else g.limit }
 	params: [dynamic]Field
 	if strings.contains(target, "$0$") { append(&params, Field{name = "self", odin = "self", shape = class_shape(self)}) }
+	// What a compiler does not take may do without what can be left out.
+	bare := name in refused && fmt.tprintf("%s%s", name, BARE) not_in refused
+	defer bared = ""
 	gives: Shape
 	p.out, p.name = true, target[strings.last_index_byte(target, '.') + 1:]
 	short := p.name
@@ -640,9 +671,11 @@ emit_call :: proc(name, target: string, f: ^Func, self: ^Decl, env: map[string]^
 			return
 		}
 		if s.optional && a.name == "target" { append(&args, "undefined"); continue }
+		if s.kind == .Callback && strings.has_suffix(short, "Listener") && (strings.has_prefix(short, "remove") || strings.has_prefix(short, "has")) { lose(name, "Clay would not know the listener again"); return }
+		if bare && a.optional && s.kind != .None && s.kind != .Void { append(&args, "undefined"); lose_part(name, a.name, s, a.type); bared = name; continue }
 		if s.kind == .None || s.kind == .Void {
-			if a.optional { append(&args, "undefined"); continue }
-			if a.rest { continue }
+			if a.optional { append(&args, "undefined"); lose_part(name, a.name, s, a.type); continue }
+			if a.rest { lose_part(name, a.name, s, a.type); continue }
 			lose(name, fmt.tprint(a.name, "is", describe(a.type)))
 			return
 		}

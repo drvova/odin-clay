@@ -34,7 +34,7 @@ $bindings = {
     & .\odin-clay.exe build test\bindings "-odin:$Odin"
     if ($LASTEXITCODE) { throw 'The test of the bindings cannot be built' }
     Set-Location test\bindings
-    $printed = & cmd /c 'clay run --headless --frames 2 2>&1' | Where-Object { $_ -match '(ok|WRONG)$' }
+    $printed = & cmd /c 'clay run --headless --frames 20 2>&1' | Where-Object { $_ -match '(ok|WRONG)$' }
     $wrong = @($printed | Where-Object { $_ -match 'WRONG$' })
     if ($wrong -or $LASTEXITCODE) { $wrong; throw 'The bindings change values' }
     if (@($printed)[-1] -ne 'end ok') { throw "The bindings stopped after: $(@($printed)[-1])" }
@@ -86,6 +86,7 @@ Set-Content "$lab\refused.txt" ''
 if ($LASTEXITCODE) { throw 'Strange declarations stop the program' }
 $made = Get-Content "$lab\api.odin", "$lab\missing.txt" -Raw
 foreach ($expected in 'lamp_new ::', 'lamp_brightness ::', 'lamp_turn ::', 'lamp_shine :: #force_inline proc "contextless" (self: Lamp, level: f32)', 'how_many: i32',
+    'Shape :: union {', 'ShapeRound,', 'ShapeFlat,', 'offset_of(ShapeRound, radius) == 0', 'draw :: #force_inline proc "contextless" (shape: ^Shape)',
     'before ::', 'after ::', 'swapped ::', 'count_all ::', 'lamp_rotate :: lamp_turn', 'lamp_glow: cannot be read', 'lamp_fade: cannot be read', 'lamp_signal: ', 'odd: cannot be read', 'Broken: cannot be read',
     'no_more: rules.txt calls it not_there now') {
     if (-not ($made -join '').Contains($expected)) { throw "Of strange declarations this is missing: $expected" }

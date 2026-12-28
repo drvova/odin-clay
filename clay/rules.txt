@@ -9,11 +9,16 @@ part clay/physics
 part clay/multiplayer
 part clay/navigation
 part -
+part three/tsl tsl_
+part three/webgpu
 part three/addons/
+part @clay/postprocessing/DisplayNodes tsl_
 part clay/steam steam_
 part clay/physics2d flat_
 part clay/modeling model_
 part clay/test test_
+part lil-gui gui_
+part fs file_
 
 # math FOLDER: where Vector3, Matrix4 and the others are declared that go by value.
 math __clay_math/

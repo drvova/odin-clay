@@ -13,6 +13,10 @@ same :: proc(what: string, right: bool) { fmt.println(what, "ok" if right else "
 near :: proc(a, b: [3]f32) -> bool { return linalg.length(a - b) < 1e-4 }
 
 seen: int
+animator: clay.Animator
+figure, body, finger: clay.Object3D
+steps: int
+frame: int
 
 @(export)
 start :: proc "c" () {
@@ -95,5 +99,67 @@ start :: proc "c" () {
 	old := clay.group_new()
 	clay.release(old)
 	same("handles are used again", clay.group_new().handle == old.handle)
-	same("end", true)
+
+	// The clips "low" and "high" hold the body and the finger on it at 1 and at 3. States, parameters and conditions of every kind lead on.
+	file := clay.assets_gltf("assets/figure.glb")
+	figure = clay.gltf_object_scene(file)
+	clay.object3d_add(scene, figure)
+	body, finger = clay.object3d_get_object_by_name(figure, "body"), clay.object3d_get_object_by_name(figure, "finger")
+	clips := clay.gltf_object_animations(file)
+	clay.set_animation_markers(clips[0], {{name = "step", time = 0.05}})
+	animator = clay.animator_new(figure, clips, &{
+		parameters = {clay.AnimatorParameterFloat{"speed", 2}, clay.AnimatorParameterBool{name = "up"}, clay.AnimatorParameterTrigger{"go"}, clay.AnimatorParameterFloat{name = "side"}},
+		layers = {{
+			name = "Base",
+			initial_state = "Line",
+			mask = &{bones = {{bone = "body"}, {bone = "finger", position = 0}}},
+			states = {
+				clay.AnimatorStateClip{name = "Low", clip = "low"},
+				clay.AnimatorStateBlend1D{name = "Line", blend1d = &{parameter = "speed", clips = {{"low", 1}, {"high", 3}}}},
+				clay.AnimatorStateBlend2D{name = "Field", blend2d = &{parameter_x = "speed", parameter_y = "side", clips = {{"high", {0, 0}}, {"low", {9, 0}}, {"low", {0, 9}}}}},
+			},
+			transitions = {
+				{from = "Line", to = "Low", duration = 0, conditions = {clay.AnimatorConditionTrigger{"go"}, clay.AnimatorConditionFloat{"speed", .Greater_Equal, 2}}},
+				{from = "Low", to = "Field", duration = 0, conditions = {clay.AnimatorConditionBool{"up", true}, clay.AnimatorConditionFloat{"speed", .Less, 1}}},
+			},
+		}},
+	})
+	clay.animator_add_event_listener(animator, .Marker, proc "contextless" (data: rawptr, event: ^clay.AnimationEvent) {
+		if marker, ok := event.(clay.AnimationEventMarker); ok && marker.name == "step" { (^int)(data)^ += 1 }
+	}, &steps)
+
+	holes := clay.model_profile_holes(clay.model_profile_new({{0, 0}, {9, 0}, {9, 9}, {0, 9}}, {{{1, 1}, {1, 2}, {2, 2}, {2, 1}}, {{5, 5}, {5, 7}, {7, 5}}}))
+	same("lists in a list", len(holes) == 2 && len(holes[0]) == 4 && len(holes[1]) == 3 && holes[1][0] == {5, 5})
+	follow := clay.cinemachine_follow_new(clay.cinemachine_camera_new())
+	clay.cinemachine_tracker_settings_set_angular_damping_mode(clay.cinemachine_follow_tracker_settings(follow), .Quaternion)
+	same("settings of a camera", clay.cinemachine_tracker_settings_angular_damping_mode(clay.cinemachine_follow_tracker_settings(follow)) == .Quaternion)
+	node := clay.tsl_uniform(2)
+	clay.tsl_uniform_node_set_value(node, 5)
+	same("node of a shader", clay.tsl_uniform_node_value(node) == 5)
+	sky := clay.sky_new(&{turbidity = 7})
+	same("some of the settings", clay.sky_turbidity(sky) == 7)
+}
+
+SETTLES :: 4 // frames until a pose shows what was set
+@(export)
+update :: proc "c" (dt: f32) {
+	context = runtime.default_context()
+	frame += 1
+	height := clay.object3d_position(body).y
+	switch frame {
+	case SETTLES:
+		same("state between two clips", clay.animator_current_state(animator) == "Line" && abs(height - 2) < 1e-3)
+		same("bone left out", clay.object3d_position(finger).y == 0)
+		clay.animator_set_trigger(animator, "go")
+	case 2 * SETTLES:
+		same("state of one clip", clay.animator_current_state(animator) == "Low" && abs(height - 1) < 1e-3)
+		clay.animator_set_bool(animator, "up", true)
+	case 3 * SETTLES:
+		same("all conditions are asked", clay.animator_current_state(animator) == "Low")
+		clay.animator_set_float(animator, "speed", 0)
+	case 4 * SETTLES:
+		same("state among clips in a field", clay.animator_current_state(animator) == "Field" && abs(height - 3) < 1e-3)
+		same("event of one kind", steps > 0)
+		same("end", true)
+	}
 }

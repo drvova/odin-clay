@@ -37,7 +37,7 @@ One program does everything. `.\make.ps1` builds it, `odin-clay.exe` without arg
 
 ## The engine in Odin
 
-`import "../odin-clay/clay"` gives all that Clay offers to TypeScript, except what `clay\missing.txt` lists. Only what a program uses ends up in it. A call that is a single statement in TypeScript stands in the translated program itself; only one that has more to do, such as filling in what was left out, is a function. They come from Clay's declarations alone, and neither they nor the toolkit know anything of the projects that use them. Odin's compiler reads the generated files in `clay\`; a person or an agent asks the program.
+`import "../odin-clay/clay"` gives all that Clay offers to TypeScript, except what `clay\missing.txt` lists, which also tells what can be left out and cannot be given. Only what a program uses ends up in it. A call that is a single statement in TypeScript stands in the translated program itself; only one that has more to do, such as filling in what was left out, is a function. They come from Clay's declarations alone, and neither they nor the toolkit know anything of the projects that use them. Odin's compiler reads the generated files in `clay\`; a person or an agent asks the program.
 
 `build` looks which Clay is installed. After an update of Clay it first writes the bindings again, from the declarations that this Clay has, and lets both compilers go through every procedure, for clients and for servers (half a minute). It says what is gone, changed and new. What Clay declares but its own compiler does not take goes into `clay\refused.txt` and is left out. The old bindings stay until the new ones have passed; `-old` builds with them meanwhile. If more than a tenth would be gone, it keeps the old ones and says so.
 
@@ -45,17 +45,19 @@ A new Clay should not need a new program:
 
 - What the reader cannot read, or only half understands, is left out by itself, with the reason in `clay\missing.txt`. The rest is written as ever. So is what does not compile in Odin.
 - `clay\rules.txt` holds what has to be known about Clay besides its declarations: its modules, which numbers are whole, types to take for others, texts to change before reading, and old names of what Clay renamed, so that programs need no change. The next `build` notices when it was changed and writes the bindings again.
-- A name stays in `clay\refused.txt` once it is there. To try it again with a newer Clay, take it out and run `update -force`.
+- What a compiler takes only without the parameters that may be left out is offered without them; what it does not take even so has a second line with a star.
+- A name stays in `clay\refused.txt` once it is there. To try it again with a newer Clay, take it out, also with the star, and run `update -force`.
 
 Only when Clay keeps its declarations in other files, or when a new kind of type should be more than left out, does `tool\bind\` have to change.
 
 - A class is a handle: `clay.Mesh{}` is none. A subclass goes where its parent is expected. The other way round ask first, `clay.is_mesh(object)`, and then write `clay.Mesh{object}`.
 - `mesh_new(...)` makes one, `mesh_material(m)` reads a field and `mesh_set_material(m, x)` writes it. Where TypeScript has several ways to call something, the others end in what they take or in a number.
 - What may be left out has a default. A record of options goes by pointer: `&{roughness = 0.4}`. A result that may be missing comes with an `ok`.
+- What may be one of several records is a `union` of them: the states of an `Animator` are `clay.AnimatorStateClip{...}` or `clay.AnimatorStateBlend1D{...}`.
 - A callback is a `proc "contextless"` whose first parameter is the `data` you gave with it. Events are connected where they are: `clay.humanoid_died_connect(h, heard, data)`.
 - Texts, slices and pointers that come from Clay are overwritten after a while. Copy what you keep.
 - Clay keeps an object as long as Odin has its handle. `clay.release(x)` gives one back that is made again and again; use it once and not afterwards.
-- `clay\extra.odin` and `clay\extra.txt` hold by hand what Clay wants spelled out in each program: the values of shaders, messages between server and clients, numbers on objects, saved values and the graph of an `Animator`. If a Clay does not take one of these, `update` says so and goes on without it.
+- `clay\extra.odin` and `clay\extra.txt` hold by hand what Clay wants spelled out in each program: the values of shaders, messages between server and clients, numbers on objects and saved values. If a Clay does not take one of these, `update` says so and goes on without it.
 
 ## Limits
 

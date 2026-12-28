@@ -96,9 +96,11 @@ refuse :: proc(folder: string, names: []Refusal) {
 	known := strings.fields(before)
 	list: strings.Builder
 	for r in names {
-		if slice.contains(known, r.name) { bind.fail("Leaving out", r.name, "does not help:", r.problem) }
+		name := r.name
+		if slice.contains(known, name) { name = strings.concatenate({name, bind.BARE}) }
+		if slice.contains(known, name) { bind.fail("Leaving out", r.name, "does not help:", r.problem) }
 		fmt.println("Left out, as a compiler does not take it:", r.name, "-", r.problem)
-		fmt.sbprintln(&list, r.name)
+		fmt.sbprintln(&list, name)
 	}
 	bind.save(path, fmt.tprintf("%s\n%s", strings.trim_space(before), strings.to_string(list)))
 }

@@ -23,11 +23,21 @@ Shape :: struct {
 	others:   []Shape, // what else it may be instead
 }
 Field :: struct { name, odin: string, shape: Shape, offset: int }
-Record :: struct { name, type_text: string, fields: []Field, size, align: int, bad: string, mixed, lists: bool }
+Record :: struct {
+	name, type_text: string,
+	fields:          []Field,
+	size, align:     int,
+	bad:             string,
+	mixed, lists:    bool,
+	readonly:        bool, // something in it is, and Clay gives no such thing where the name of the type is asked for
+	fixed:           []Member, // of a kind: what can have only one value, which Odin is not asked for
+	kinds:           []^Record, // it is one of these and has no fields of its own; in Odin a union
+	tag:             string, // the field by which one that Clay gives shows its kind
+}
 Enum :: struct { name, type_text: string, values: []string }
 Call :: struct { name: string, params: []Field, gives: Shape }
 
-Place :: struct { env: map[string]^Type, self: ^Decl, hint, name: string, out: bool }
+Place :: struct { env: map[string]^Type, self: ^Decl, alias: ^Decl, hint, name: string, out: bool } // alias: the last one on the way here
 
 enums: map[string]^Enum // by their values
 enum_order: [dynamic]^Enum
@@ -158,6 +168,19 @@ constant_of :: proc(t: ^Type) -> ^Type {
 	return nil
 }
 
+// `Partial<T>`: of what a record T has, anything may be left out.
+partial_shape :: proc(of: ^Type, p: Place) -> Shape {
+	if of.name not_in partials {
+		all, ok := members_of_both(of)
+		if !ok || of.kind != .Name { return {} }
+		members := slice.clone(all)
+		for &m in members { m.optional = true }
+		partials[of.name] = members // kept, as a record is known again by the place of its members
+	}
+	return object_shape(of, partials[of.name], fmt.aprintf("%sPartial", identifier(of.name)), p)
+}
+partials: map[string][]Member
+
 shape_of_name :: proc(t: ^Type, place: Place) -> Shape {
 	p := place
 	if t.from == "" { if given, ok := p.env[t.name]; ok { return {} if given == nil || given == t else shape(given, p) } }
@@ -170,6 +193,8 @@ shape_of_name :: proc(t: ^Type, place: Place) -> Shape {
 	case "this": return class_shape(p.self) if p.self != nil else {}
 	case "Array", "ReadonlyArray": return list_shape(t.args[0], p) if len(t.args) == 1 else {}
 	case "ColorRepresentation": return {kind = .Paint}
+	case "Readonly": return shape(t.args[0], p) if len(t.args) == 1 else {}
+	case "Partial": if len(t.args) == 1 { return partial_shape(t.args[0], p) }; return {}
 	}
 	if t.name == "TypedArray" {
 		s := Shape{kind = .Typed, name = "Float32Array"}
@@ -182,8 +207,12 @@ shape_of_name :: proc(t: ^Type, place: Place) -> Shape {
 		if d.kind != .Alias || the_class(list) != nil { continue }
 		p.env = make(map[string]^Type)
 		for g, i in d.generics { p.env[g.name] = t.args[i] if i < len(t.args) else g.default if g.default != nil else g.limit }
-		p.hint = d.name
-		if d.type.kind == .Object { return object_shape(d.type, d.type.members, d.name, p) }
+		p.hint, p.alias = d.name, d
+		if d.type.kind == .Object {
+			s := object_shape(d.type, d.type.members, d.name, p)
+			if s.kind == .Record && !s.record.mixed && !s.record.readonly { s.record.type_text = alias_text(p, d.type) }
+			return s
+		}
 		if d.type.kind == .Both { if members, ok := members_of_both(d.type); ok { return object_shape(d.type, members, d.name, p, nil, d.type) } }
 		return shape(d.type, p)
 	}
@@ -196,11 +225,14 @@ shape_of_name :: proc(t: ^Type, place: Place) -> Shape {
 	return object_shape(t, members_of(list), d.name, p, d)
 }
 
+// The name that Clay offers for a type that stands for `t` alone; "" if there is none.
+alias_text :: proc(p: Place, t: ^Type) -> string { return local_type(public[p.alias]) if p.alias != nil && p.alias.type == t && p.alias in public && len(p.alias.generics) == 0 else "" }
+
 class_shape :: proc(d: ^Decl) -> Shape { return {kind = .Class, decl = d} if type_name(d) != "" && type_name(root(d)) != "" else {} }
 
 list_shape :: proc(of: ^Type, p: Place) -> Shape {
 	e := shape(of, p)
-	if e.kind == .None || e.kind == .Void || e.kind == .List || e.kind == .Typed || e.kind == .Callback || e.optional || len(e.others) > 0 { return {} }
+	if e.kind == .None || e.kind == .Void || e.kind == .Typed || e.kind == .Callback || e.optional || len(e.others) > 0 { return {} }
 	if e.kind == .Integer || e.kind == .Double { e.kind = .Number }
 	if !p.out && ts_type(e) == "" { return {} }
 	return {kind = .List, element = new_clone(e)}
@@ -229,7 +261,9 @@ union_shape :: proc(t: ^Type, p: Place) -> Shape {
 		if a.kind == .Truth { truths += 1 }
 	}
 	out: Shape
+	if len(rest) > 1 && all_records(rest[:]) { out = kinds_shape(t, rest[:], p) } // else each of them has a call of its own
 	switch {
+	case out.kind != .None:
 	case len(rest) == 0: return {kind = .Void}
 	case texts == len(rest): out = enum_shape(rest[:], p)
 	case numbers == len(rest):
@@ -263,7 +297,62 @@ union_shape :: proc(t: ^Type, p: Place) -> Shape {
 	return out
 }
 
+all_records :: proc(types: []^Type) -> bool { for t in types { if t.kind != .Object { return false } }; return true }
+
+// One of several records. A kind is called after its first field with a fixed text, such as `type: "float"`, or else after the first that no other
+// kind must have.
+kinds_shape :: proc(t: ^Type, types: []^Type, place: Place) -> Shape {
+	key := fmt.aprintf("%p kinds %v", t, place.out)
+	if r, ok := records[key]; ok { return {kind = .Record, record = r, name = r.name} if r.bad == "" else {} }
+	r := new(Record)
+	records[key] = r
+	r.type_text = alias_text(place, t)
+	if place.out { r.tag = tag_of(types) }
+	if r.tag == "" if place.out else r.type_text == "" { r.bad = "nothing tells its kinds apart" if place.out else "it has no name"; return {} }
+	r.name = claim(place.hint, "record")
+	kinds := make([dynamic]^Record)
+	for one, i in types {
+		fixed, asked: [dynamic]Member
+		for m in one.members { append(&fixed if m.kind == .Property && !m.optional && m.type != nil && (m.type.kind == .Text || m.type.kind == .Truth) else &asked, m) }
+		name := fmt.aprint(i + 1)
+		for m in fixed { if m.type.kind == .Text { name = identifier(m.type.name); break } }
+		if len(fixed) == 0 { for m in asked { if !m.optional && only_here(m.name, one, types) { name = identifier(m.name); break } } }
+		s := object_shape(one, asked[:], fmt.aprintf("%s%s", place.hint, name), place)
+		if s.kind != .Record || s.record.mixed { r.bad = "a kind of it cannot be written"; return {} }
+		s.record.fixed = fixed[:]
+		r.lists ||= s.record.lists
+		r.size, r.align = max(r.size, s.record.size), max(r.align, s.record.align)
+		append(&kinds, s.record)
+	}
+	r.kinds = kinds[:]
+	r.size = align_up(r.size + 1, r.align) // Odin puts the number of the kind behind the largest
+	if r.name in refused { r.bad = "a compiler does not take it"; lose(r.name, r.bad); return {} }
+	append(&record_order, r)
+	return {kind = .Record, record = r, name = r.name}
+}
+// The field that has another fixed text in each of the records; "" if there is none.
+tag_of :: proc(types: []^Type) -> string {
+	next: for m in types[0].members {
+		texts: [dynamic]string
+		for t in types {
+			text := ""
+			for n in t.members { if n.name == m.name && !n.optional && n.type != nil && n.type.kind == .Text { text = n.type.name } }
+			if text == "" || slice.contains(texts[:], text) { continue next }
+			append(&texts, text)
+		}
+		return m.name
+	}
+	return ""
+}
+only_here :: proc(name: string, here: ^Type, types: []^Type) -> bool {
+	for t in types { if t != here { for m in t.members { if m.name == name && !m.optional { return false } } } }
+	return true
+}
+kind_place :: proc(r: ^Record) -> (at: int) { for k in r.kinds { at = max(at, k.size) }; return }
+
+SIGNS := map[string]string{"==" = "Equal", "!=" = "Not_Equal", ">" = "Greater", "<" = "Less", ">=" = "Greater_Equal", "<=" = "Less_Equal"}
 identifier :: proc(text: string) -> string {
+	if sign, ok := SIGNS[text]; ok { return sign }
 	b: strings.Builder
 	up := true
 	for c in transmute([]u8)text {
@@ -382,10 +471,11 @@ object_shape :: proc(t: ^Type, members: []Member, name: string, place: Place, d:
 		// Clay takes no type that is either a name or an object, nor a record type with a field of that kind.
 		if m.optional && (s.kind == .Class || s.kind == .Record) { for o in s.others { if o.kind == .Text || o.kind == .Enum { s = {}; r.mixed = true } } }
 		if s.kind == .Record && s.record.mixed { r.mixed = true }
+		if m.readonly || (s.kind == .Record && s.record.readonly) { r.readonly = true }
 		if s.kind == .List || (s.kind == .Record && s.record.lists) { r.lists = true }
 		s.others = nil
 		if s.kind == .None || s.kind == .Void || (s.kind == .Mat3 && s.optional) || (s.kind == .Mat4 && s.optional) {
-			if m.optional && !place.out { continue }
+			if m.optional && !place.out { lose_part(base, m.name, s, m.type); continue }
 			bad = m.name
 			break
 		}
@@ -508,6 +598,7 @@ ts_type :: proc(s: Shape) -> string {
 	case .Mat3: return "Matrix3"
 	case .Mat4: return "Matrix4"
 	case .Record: return s.record.type_text
+	case .List: if t := ts_type(s.element^); t != "" { return fmt.aprintf("(%s)[]", t) }
 	}
 	return ""
 }

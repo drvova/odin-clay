@@ -3,7 +3,7 @@ package clay
 foreign import engine "clay"
 
 // What a generated procedure cannot express, because Clay wants it written out for each program: uniforms of shaders, data on objects, messages
-// between server and clients, saved texts, and the graph of an Animator, whose parts are of several kinds. extra.txt carries it out; change both together.
+// between server and clients, and saved texts. extra.txt carries it out; change both together.
 
 // The uniforms of one or more shaders. A slot is a name in the shader: f0 .. f23 (float), a0 .. a7 (vec2), b0 .. b11 (vec3), c0 .. c7 (vec4),
 // m0 .. m3 (mat4), t0 .. t11 (sampler2D) and d0 .. d1 (sampler2D of a DepthTexture, which Clay keeps apart). Materials that share the uniforms see
@@ -37,43 +37,6 @@ send_to_all :: #force_inline proc "contextless" (channel: i32, numbers: []f32, t
 listen_to_players :: #force_inline proc "contextless" (heard: proc "contextless" (data: rawptr, message: ^Message), data: rawptr = nil) { raw_listen_to_players(rawptr(heard), data) }
 listen_to_server :: #force_inline proc "contextless" (heard: proc "contextless" (data: rawptr, message: ^Message), data: rawptr = nil) { raw_listen_to_server(rawptr(heard), data) }
 
-// The graph of an Animator.
-Animator_Graph :: struct {
-	parameters: []Animator_Parameter,
-	layers:     []Animator_Layer,
-	root_bone:  string, // whose movement `animator_consume_root_motion` gives; "": none
-	root_moves: [4]bool, // along x, y and z, and around y
-}
-Animator_Parameter :: struct { name: string, kind: enum i32 { Float, Bool, Trigger }, value: f32 } // value: at first; 1 is true
-Animator_Layer :: struct {
-	name, initial: string, // initial: a state; "": the first one
-	states:        []Animator_State,
-	transitions:   []Animator_Transition,
-	weight:        Maybe(f32),
-	additive:      bool,
-	mask:          []Animator_Bone, // the only bones it moves; nil: all
-}
-// Plays `clip`; or blends `clips` by the place that `parameter`, and with it `parameter_y`, has between theirs.
-Animator_State :: struct {
-	name, clip:             string,
-	once:                   bool, // `clip` does not start again
-	parameter, parameter_y: string,
-	clips:                  []Animator_Clip,
-	speed:                  Maybe(f32),
-	speed_parameter:        string,
-}
-Animator_Bone :: struct { bone: string, alone: bool, position, rotation, scale: Maybe(f32) } // alone: without those that hang from it
-Animator_Clip :: struct { clip: string, place: Vec2 }
-Animator_Transition :: struct {
-	from, to:   string,
-	duration:   f32,
-	exit_time:  Maybe(f32),
-	conditions: []Animator_Condition,
-}
-Animator_Condition :: struct { parameter: string, test: enum i32 { Equal, Unequal, Above, Below, At_Least, At_Most, Is, Trigger }, value: f32 } // Is: for a Bool, of 1 or 0
-#assert(size_of(Animator_Graph) == 28 && size_of(Animator_Layer) == 52 && size_of(Animator_State) == 60 && size_of(Animator_Transition) == 36 && size_of(Animator_Bone) == 36)
-animator_new :: #force_inline proc "contextless" (root: Object3D, clips: []AnimationClip, graph: ^Animator_Graph) -> Animator { return transmute(Animator)raw_animator_new(root.handle, clips, graph) }
-
 // Texts and numbers that are kept from one run to the next.
 storage_text :: #force_inline proc "contextless" (key: string, fallback := "") -> string { return raw_storage_text(key, fallback)^ }
 storage_number :: #force_inline proc "contextless" (key: string, fallback: f64 = 0) -> f64 { return raw_storage_number(key, fallback) }
@@ -98,7 +61,6 @@ foreign engine {
 	@(link_name = "send_to_all") raw_send_to_all :: proc(channel: i32, numbers: []f32, text: string, loose: b32) ---
 	@(link_name = "listen_to_players") raw_listen_to_players :: proc(heard, data: rawptr) ---
 	@(link_name = "listen_to_server") raw_listen_to_server :: proc(heard, data: rawptr) ---
-	@(link_name = "animator_new") raw_animator_new :: proc(root: i32, clips: []AnimationClip, graph: ^Animator_Graph) -> i32 ---
 	@(link_name = "storage_number") raw_storage_number :: proc(key: string, fallback: f64) -> f64 ---
 	@(link_name = "storage_set_number") raw_storage_set_number :: proc(key: string, value: f64) ---
 	@(link_name = "storage_text") raw_storage_text :: proc(key, fallback: string) -> ^string ---
