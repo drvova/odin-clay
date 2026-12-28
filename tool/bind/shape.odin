@@ -21,11 +21,13 @@ Shape :: struct {
 	decl:     ^Decl, // of a Class
 	record:   ^Record,
 	element:  ^Shape, // of a List
+	named:    bool, // the List is a record in TypeScript, and each of it has a name and a value
+	either:   []Shape, // of nothing else: Clay gives one of these
 	among:    []Shape, // what else a List may hold in TypeScript, which takes no list of fewer kinds for it
 	call:     ^Call,
 	others:   []Shape, // what else it may be instead
 }
-Field :: struct { name, odin: string, shape: Shape, offset: int }
+Field :: struct { name, odin: string, shape: Shape, offset: int, mutable: bool }
 Record :: struct {
 	name, type_text: string,
 	fields:          []Field,
@@ -33,6 +35,7 @@ Record :: struct {
 	bad:             string,
 	mixed, lists:    bool,
 	readonly:        bool, // something in it is, and Clay gives no such thing where the name of the type is asked for
+	written:         bool, // what is not readonly in it is there for a callback to change
 	fixed:           []Member, // of a kind: what can have only one value, which Odin is not asked for
 	kinds:           []^Record, // it is one of these and has no fields of its own; in Odin a union
 	tag:             string, // the field by which one that Clay gives shows its kind
@@ -143,7 +146,9 @@ shape :: proc(t: ^Type, p: Place) -> Shape {
 	case .Object: return object_shape(t, t.members, "", p)
 	case .Func: return call_shape(t.func, p)
 	case .Both: if members, ok := members_of_both(t); ok { return object_shape(t, members, p.hint, p) }
-	case .Of: if number := constant_of(t); number != nil { return shape(number, p) }
+	case .Of:
+		if number := constant_of(t); number != nil { return shape(number, p) }
+		if all := constants_of(t); len(all) > 0 { either := Type{kind = .Union, args = all}; return union_shape(&either, p) }
 	}
 	return {}
 }
@@ -163,6 +168,21 @@ members_of_both :: proc(t: ^Type) -> (members: []Member, ok: bool) {
 	case: return
 	}
 	return all[:], true
+}
+
+// The values of `typeof GROUP.ONE` or `(typeof GROUP)[keyof typeof GROUP]`, where a constant is a record of numbers or texts.
+constants_of :: proc(t: ^Type) -> []^Type {
+	out: [dynamic]^Type
+	if len(t.args) != 1 { return nil }
+	for d in lookup(t) {
+		if d.kind != .Const || d.type == nil || d.type.kind != .Object { continue }
+		for m in d.type.members {
+			if t.args[0].name != ANY && t.args[0].name != m.name { continue }
+			if m.type == nil || (m.type.kind != .Number && m.type.kind != .Text) { return nil }
+			append(&out, m.type)
+		}
+	}
+	return out[:]
 }
 
 // The number a constant is, for `typeof` it.
@@ -197,6 +217,7 @@ shape_of_name :: proc(t: ^Type, place: Place) -> Shape {
 	case "Array", "ReadonlyArray": return list_shape(t.args[0], p) if len(t.args) == 1 else {}
 	case "ColorRepresentation": return {kind = .Paint}
 	case "Readonly": return shape(t.args[0], p) if len(t.args) == 1 else {}
+	case "Record": if len(t.args) == 2 && t.args[0].kind == .Name && t.args[0].name == "string" && !p.out { return named_shape(t.args[1], p) }; return {}
 	case "Partial": if len(t.args) == 1 { return partial_shape(t.args[0], p) }; return {}
 	}
 	if t.name == "TypedArray" {
@@ -251,6 +272,25 @@ list_shape :: proc(of: ^Type, p: Place) -> Shape {
 	}
 	return list_of(e, p)
 }
+// Values under names, as a list of both.
+named_shape :: proc(of: ^Type, p: Place) -> Shape {
+	e := shape(of, p)
+	if e.kind == .None || e.kind == .Void || e.kind == .Typed || e.kind == .Callback || e.optional || len(e.others) > 0 || ts_type(e) == "" { return {} }
+	id := fmt.aprintf("named %s", odin_type(e))
+	r, known := records[id]
+	if !known {
+		plain_name, _ := strings.replace_all(odin_type(e), "[]", "List_")
+		size, align := layout(e)
+		r = new_clone(Record{name = claim(fmt.aprintf("Named_%s", plain_name), "record"), align = max(align, 4)})
+		at := align_up(8, align)
+		r.fields = slice.clone([]Field{{name = "name", odin = "name", shape = {kind = .Text}}, {name = "value", odin = "value", shape = e, offset = at}})
+		r.size = align_up(at + size, r.align)
+		records[id] = r
+		append(&record_order, r)
+	}
+	return {kind = .List, named = true, element = new_clone(Shape{kind = .Record, record = r, name = r.name})}
+}
+
 list_of :: proc(element: Shape, p: Place) -> Shape {
 	e := element
 	if e.kind == .None || e.kind == .Void || e.kind == .Typed || e.kind == .Callback || e.optional { return {} }
@@ -261,7 +301,7 @@ list_of :: proc(element: Shape, p: Place) -> Shape {
 
 flat :: proc(t: ^Type, p: Place, out: ^[dynamic]^Type) {
 	if t.kind == .Union { for a in t.args { flat(a, p, out) }; return }
-	if t.kind == .Of { if number := constant_of(t); number != nil { append(out, number); return } }
+	if t.kind == .Of { if number := constant_of(t); number != nil { append(out, number); return }; if all := constants_of(t); len(all) > 0 { append(out, ..all); return } }
 	if t.kind == .Name && t.name != "ColorRepresentation" && t.name not_in p.env {
 		list := lookup(t)
 		if len(list) > 0 && the_class(list) == nil { for d in list { if d.kind == .Alias && len(d.generics) == 0 && (d.type.kind == .Union || d.type.kind == .Text) { flat(d.type, p, out); return } } }
@@ -297,7 +337,11 @@ union_shape :: proc(t: ^Type, p: Place) -> Shape {
 		found: [dynamic]Shape
 		typed := false
 		for r in rest { if r.kind == .Text && len(rest) > 1 { continue }; s := shape(r, p); if s.kind == .Typed { typed = true }; if s.kind != .None && s.kind != .Void { append(&found, s) } }
-		if texts > 0 { append(&found, Shape{kind = .Text}) }
+		if texts > 0 {
+			chosen: [dynamic]^Type
+			for r in rest { if r.kind == .Text { append(&chosen, r) } }
+			append(&found, Shape{kind = .Text} if p.out else enum_shape(chosen[:], p))
+		}
 		kept: [dynamic]Shape
 		or_list := false
 		for s in found {
@@ -308,7 +352,7 @@ union_shape :: proc(t: ^Type, p: Place) -> Shape {
 			if !known { append(&kept, s) }
 		}
 		if len(kept) == 0 { return {} }
-		if p.out && (len(kept) > 1 || len(found) < len(rest) && texts == 0) { return {} }
+		if p.out && (len(kept) > 1 || len(found) < len(rest) && texts == 0) { return {either = kept[:]} }
 		out = kept[0]
 		out.or_list = or_list
 		out.others = kept[1:]
@@ -428,6 +472,7 @@ call_shape :: proc(f: ^Func, place: Place) -> Shape {
 	c.gives = shape(f.gives, p)
 	#partial switch c.gives.kind {
 	case .Void, .Number, .Bool:
+	case .Class: if c.gives.optional { return {} }
 	case .None: c.gives = {kind = .Void}
 	case: return {}
 	}
@@ -486,8 +531,9 @@ object_shape :: proc(t: ^Type, members: []Member, name: string, place: Place, d:
 	for m in members {
 		if m.hidden || m.kind == .New || m.kind == .Setter { continue }
 		p.name, p.hint = m.name, fmt.aprintf("%s%s", base, identifier(m.name))
+		if place.out && d == nil && m.readonly && m.type != nil && m.type.kind == .Func { append(&partly, fmt.aprintf("%s: %s is a function", base, m.name)); continue }
 		s := shape(m.type, p) if m.kind == .Property || m.kind == .Getter else {}
-		if place.out && (s.kind == .Typed || s.kind == .Callback || (d != nil && (s.kind == .List || (s.kind == .Record && s.record.lists)))) { s = {} } // could be large, and is copied each time
+		if place.out && ((s.kind == .Typed && d != nil) || s.kind == .Callback || (d != nil && (s.kind == .List || (s.kind == .Record && s.record.lists)))) { s = {} } // could be large, and is copied each time
 		s.optional ||= m.optional
 		// Clay takes no type that is either a name or an object, nor a record type with a field of that kind.
 		if m.optional && (s.kind == .Class || s.kind == .Record) { for o in s.others { if o.kind == .Text || o.kind == .Enum { s = {}; r.mixed = true } } }
@@ -500,9 +546,10 @@ object_shape :: proc(t: ^Type, members: []Member, name: string, place: Place, d:
 			bad = m.name
 			break
 		}
-		append(&fields, Field{name = m.name, odin = odin_name(m.name), shape = s})
+		append(&fields, Field{name = m.name, odin = odin_name(m.name), shape = s, mutable = !m.readonly})
 	}
 	r.bad = bad
+	if d == nil && place.out && r.readonly { for f in fields { if f.mutable { r.written = true } } }
 	if r.mixed { r.type_text = "" }
 	if bad != "" { return class_shape(d) if d != nil && place.out else {} }
 	r.align = 1
@@ -569,6 +616,7 @@ bare_type :: proc(s: Shape) -> string {
 		strings.write_string(&b, ")")
 		if s.call.gives.kind == .Number { strings.write_string(&b, " -> f32") }
 		if s.call.gives.kind == .Bool { strings.write_string(&b, " -> b32") }
+		if s.call.gives.kind == .Class { fmt.sbprintf(&b, " -> %s", bare_type(s.call.gives)) }
 		return strings.to_string(b)
 	}
 	return ""
@@ -619,7 +667,9 @@ ts_type :: proc(s: Shape) -> string {
 	case .Mat3: return "Matrix3"
 	case .Mat4: return "Matrix4"
 	case .Record: return s.record.type_text
-	case .List: if t := ts_type(s.element^); t != "" { return fmt.aprintf("(%s)[]", t) }
+	case .List:
+		if s.named { return fmt.aprintf("Record<string, %s>", ts_type(s.element.record.fields[1].shape)) }
+		if t := ts_type(s.element^); t != "" { return fmt.aprintf("(%s)[]", t) }
 	}
 	return ""
 }

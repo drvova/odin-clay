@@ -55,7 +55,9 @@ Only when Clay keeps its declarations in other files, or when a new kind of type
 - What may be left out has a default. A record of options goes by pointer: `&{roughness = 0.4}`. A result that may be missing comes with an `ok`.
 - What may be one of several records is a `union` of them: the states of an `Animator` are `clay.AnimatorStateClip{...}` or `clay.AnimatorStateBlend1D{...}`.
 - A callback is a `proc "contextless"` whose first parameter is the `data` you gave with it. Events are connected where they are: `clay.humanoid_died_connect(h, heard, data)`. A listener is taken away with the same function and the same `data`, by the class that added it.
-- What TypeScript keeps under names is asked for one by one: `size, ok := clay.model_handle_numbers(handle, "size")`.
+- What TypeScript keeps under names is asked for one by one: `size, ok := clay.model_handle_numbers(handle, "size")`. Where it wants such a record, give a list: `{{name = "Positions", value = buffer}}`.
+- What gives one of several kinds is asked for each: `scene_background` gives a colour or not `ok`, `scene_background_texture` a texture or none.
+- What a callback may change in a record it is given, it changes there: `vertex.color = {0, 1, 0}`.
 - Texts, slices and pointers that come from Clay are overwritten after a while. Copy what you keep.
 - Clay keeps an object as long as Odin has its handle. `clay.release(x)` gives one back that is made again and again; use it once and not afterwards.
 - `clay\extra.odin` and `clay\extra.txt` hold by hand what Clay wants spelled out in each program: the values of shaders, messages between server and clients, numbers on objects and saved values. If a Clay does not take one of these, `update` says so and goes on without it.

@@ -150,6 +150,52 @@ start :: proc "c" () {
 	accept, there := clay.loader_request_header(loader, "Accept")
 	_, other := clay.loader_request_header(loader, "Other")
 	same("value under a name", there && accept == "image/png" && !other)
+
+	clay.scene_set_background(clay.scene(), {0.25, 0.5, 1})
+	background, plain := clay.scene_background(clay.scene())
+	same("one of several kinds", plain && near(background, {0.25, 0.5, 1}) && clay.scene_background_texture(clay.scene()).handle == 0)
+
+	block := clay.model_box("block", 1, 1, 1)
+	clay.model_paint(block, proc "contextless" (data: rawptr, vertex: ^clay.SurfaceVertex) { vertex.color = {0, 1, 0} })
+	painted: [2]int // seen, and as painted
+	clay.model_paint(block, proc "contextless" (data: rawptr, vertex: ^clay.SurfaceVertex) {
+		painted := (^[2]int)(data)
+		painted[0] += 1
+		if vertex.color == {0, 1, 0} { painted[1] += 1 }
+	}, &painted)
+	same("record changed by a callback", painted[0] > 0 && painted[1] == painted[0])
+	upper :: proc "contextless" (data: rawptr, face: ^clay.SurfaceFace) -> b32 {
+		up := face.normal.y > 0.9
+		if up { (^int)(data)^ += 1 }
+		return b32(up)
+	}
+	before, after: int
+	clay.model_remove_faces(block, upper, &before)
+	clay.model_remove_faces(block, upper, &after)
+	same("callback that chooses", before > 0 && after == 0)
+	bent := clay.model_conform(clay.model_box("sheet", 1, 1, 0.1), proc "contextless" (data: rawptr, x, y: f32) -> clay.model_Frame { return clay.model_frame_new({x, 5, -y}, {0, 1, 0}, {0, 0, -1}) })
+	low, high: f32 = 99, -99
+	extent := [2]^f32{&low, &high}
+	clay.model_paint(bent, proc "contextless" (data: rawptr, vertex: ^clay.SurfaceVertex) {
+		extent := (^[2]^f32)(data)
+		extent[0]^, extent[1]^ = min(extent[0]^, vertex.position.y), max(extent[1]^, vertex.position.y)
+	}, &extent)
+	same("callback that gives an object", low > 4.8 && high < 5.2 && high > low)
+
+	clay.physics_world_create_collider(clay.world(), clay.collider_desc_cuboid(1, 1, 1))
+	lines := clay.physics_world_debug_render(clay.world())
+	same("large result", len(lines.vertices) > 0 && len(lines.vertices) / 3 == len(lines.colors) / 4)
+
+	numbers := clay.storage_buffer_attribute_new({1, 2, 3, 4}, 1)
+	twice := clay.compute_shader_new(&{
+		compute_shader = `
+layout(local_size_x = 4) in;
+layout(std430, binding = 0) buffer Numbers { float numbers[]; };
+void main() { numbers[gl_GlobalInvocationID.x] *= 2.0; }`,
+		buffers = {{name = "Numbers", value = numbers}},
+	})
+	clay.renderer_compute(twice, 4)
+	same("values under names", clay.compute_shader_id(twice) >= 0)
 }
 
 SETTLES :: 4 // frames until a pose shows what was set

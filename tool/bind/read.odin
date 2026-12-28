@@ -4,6 +4,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
+import "core:slice"
 import "core:strings"
 
 // Reads TypeScript declarations: all that can stand in a .d.ts file, though types that Odin could not express anyway become Other.
@@ -167,6 +168,7 @@ read_type :: proc(r: ^Reader) -> ^Type {
 	return t
 }
 
+ANY :: "*" // of a group of constants: any of them
 read_postfix :: proc(r: ^Reader) -> ^Type {
 	t := read_primary(r)
 	for is(r, "[") {
@@ -179,7 +181,7 @@ read_postfix :: proc(r: ^Reader) -> ^Type {
 		} else {
 			read_type(r)
 			expect(r, "]")
-			t = plain(.Other)
+			if t.kind == .Of && t.args == nil { t.args = slice.clone([]^Type{plain(.Text, ANY)}) } else { t = plain(.Other) }
 		}
 	}
 	return t
@@ -224,7 +226,10 @@ read_primary :: proc(r: ^Reader) -> ^Type {
 			if take(r, "import") { r.at += 3; for take(r, ".") { r.at += 1 }; return plain(.Other) }
 			of := plain(.Of, next(r).text)
 			of.scope = r.scope
-			if is(r, ".") { of = plain(.Other); for take(r, ".") { r.at += 1 } }
+			if take(r, ".") {
+				of.args = slice.clone([]^Type{plain(.Text, next(r).text)})
+				if is(r, ".") { of = plain(.Other); for take(r, ".") { r.at += 1 } }
+			}
 			return of
 		}
 		if is(r, "is") && peek(r, 1).kind == .Word { r.at += 1; read_type(r); return plain(.Name, "boolean") }

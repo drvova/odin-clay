@@ -89,6 +89,7 @@ choice :: proc(s: Shape) -> string {
 	return need(out)
 }
 list_reader :: proc(s: Shape) -> string {
+	if s.named { return named_reader(s) }
 	e := s.element^
 	inmost := e
 	for inmost.kind == .List { inmost = inmost.element^ }
@@ -112,12 +113,24 @@ list_reader :: proc(s: Shape) -> string {
 	}
 	return need(out)
 }
+named_reader :: proc(s: Shape) -> string {
+	r := s.element.record
+	out := fmt.aprintf("read_%s", r.name)
+	if p, fresh := piece(out); fresh {
+		before := current
+		current = p
+		type := fmt.aprintf("Record<string, %s>", ts_written(r.fields[1].shape))
+		p.code = fmt.aprintf("function %s(at: number, count: number): %s {{\n    const out: %s = {{}};\n    for (let i = 0; i < count; i += 1) {{ const one = at + i * %d; out[text(I32[one / 4], I32[(one + 4) / 4])] = %s; }}\n    return out;\n}}\n", out, type, type, r.size, read(r.fields[1].shape, fmt.tprintf("one + %d", r.fields[1].offset)))
+		current = before
+	}
+	return need(out)
+}
 // The name of a type, and that it is needed.
 ts_written :: proc(s: Shape) -> string {
 	t := ts_type(s)
 	#partial switch s.kind {
 	case .Class: use_class(s.decl)
-	case .List: ts_written(s.element^)
+	case .List: ts_written(s.element^ if !s.named else s.element.record.fields[1].shape)
 	case .Vec2, .Vec3, .Vec4, .Quat, .Euler, .Color, .Mat3, .Mat4: if !s.literal { use_math(t) }
 	case .Record: for d, p in public { if local_type(p) == t { _ = d; use(p); break } }
 	}
@@ -349,7 +362,15 @@ closure :: proc(s: Shape, function, data: string) -> string {
 	}
 	result := "void"
 	#partial switch gives {
-	case .Void: call = fmt.aprintf("%s;", call)
+	case .Void:
+		call = fmt.aprintf("%s;", call)
+		for p, i in s.call.params {
+			if p.shape.kind != .Record || !p.shape.record.written || p.shape.optional { continue }
+			for f in p.shape.record.fields { if f.mutable { call = fmt.aprintf("%s %s.%s = %s;", call, names[i], f.name, read(f.shape, fmt.aprintf("at%d + %d", i, f.offset))) } }
+		}
+	case .Class:
+		use_class(s.call.gives.decl)
+		call, result = fmt.aprintf("return %s;", things(s.call.gives.decl, call)), type_name(s.call.gives.decl)
 	case .Bool: call, result = fmt.aprintf("return %s !== 0;", call), "boolean"
 	case .Number: call, result = fmt.aprintf("return %s;", call), "number"
 	}
@@ -680,7 +701,8 @@ emit_call :: proc(name, target: string, f: ^Func, self: ^Decl, env: map[string]^
 	if made != nil { gives = class_shape(made) } else { gives = shape(f.gives, p) }
 	target, uses := target, uses
 	promise := made == nil && f.gives != nil && f.gives.kind == .Name && f.gives.name == "Promise"
-	if gives.kind == .None && f.gives != nil && made == nil && !promise {
+	either := gives.either
+	if gives.kind == .None && len(either) == 0 && f.gives != nil && made == nil && !promise {
 		gives = {kind = .Void} // its effect may still be wanted
 		if len(f.params) == 0 { lose(name, fmt.tprint("it gives", describe(f.gives))); return }
 	}
@@ -754,6 +776,10 @@ emit_call :: proc(name, target: string, f: ^Func, self: ^Decl, env: map[string]^
 		return
 	}
 	for &l in longer { l.call = fmt.aprintf("%s(%s)", target, l.call) }
+	if len(either) > 0 {
+		if !emit_either(name, params[:], fmt.aprintf("%s(%s)", target, strings.join(args[:], ", ")), either, doc, uses) { lose(name, fmt.tprint("it gives", describe(f.gives))) }
+		return
+	}
 	emit(name, params[:], fmt.aprintf("%s(%s)", target, strings.join(args[:], ", ")), gives, doc, uses, files, longer[:])
 }
 use_name :: proc(s: Shape) -> string { t := s; t.literal = false; return ts_type(t) }
@@ -791,7 +817,7 @@ emit_member :: proc(m: Member, name, path: string, self: ^Decl, env: map[string]
 		if m.kind != .Setter {
 			s := shape(m.type, p)
 			s.optional ||= m.optional
-			if s.kind == .None || s.kind == .Void || s.kind == .Callback { if s.kind != .Callback { lose(own, describe(m.type)) } } else { emit(own, base[:], target, s, m.doc, uses) }
+			if len(s.either) > 0 && emit_either(own, base[:], target, s.either, m.doc, uses) {} else if s.kind == .None || s.kind == .Void || s.kind == .Callback { if s.kind != .Callback { lose(own, describe(m.type)) } } else { emit(own, base[:], target, s, m.doc, uses) }
 		}
 		p.out = false
 		s := shape(m.type, p)
@@ -808,6 +834,36 @@ emit_member :: proc(m: Member, name, path: string, self: ^Decl, env: map[string]
 		case: append(&base, field); emit(set, base[:], fmt.aprintf("%s = %s", target, value), {kind = .Void}, "", uses)
 		}
 	}
+}
+
+// What gives one of several kinds is asked for each: only the call for the right one gives something.
+emit_either :: proc(name: string, params: []Field, call: string, kinds: []Shape, doc: string, uses: []Public) -> bool {
+	records := 0
+	for k in kinds { if k.kind == .Record { records += 1 } }
+	offered := 0
+	for k in kinds {
+		s := k
+		s.optional, s.others = true, nil
+		type := ts_type(s)
+		test, copied := "", ""
+		uses := uses
+		#partial switch s.kind {
+		case .Text: test = "typeof $v === \"string\""
+		case .Number, .Double, .Integer: test = "typeof $v === \"number\""
+		case .Class: test = fmt.aprintf("$v instanceof %s", type); uses = with(uses, public[s.decl])
+		case .Vec2, .Vec3, .Vec4, .Quat, .Euler, .Color, .Mat3, .Mat4: if !s.literal { test = fmt.aprintf("$v instanceof %s", type); copied = ".clone()"; uses = with(uses, {module = "three", name = type}) } // Clay gives a view of its own
+		case .Record:
+			// Told from texts alone.
+			if records > 1 { continue }
+			for other in kinds { if other.kind != .Text && other.kind != .Record { type = "" } }
+			test = "$v !== undefined && $v !== null && typeof $v !== \"string\""
+			for _, p in public { if local_type(p) == type { uses = with(uses, p); break } }
+		}
+		if test == "" || type == "" { continue }
+		emit(name if offered == 0 else fmt.aprintf("%s_%s", name, kind_name(s)), params, fmt.aprintf("((): %s | undefined => {{ const $v = %s; return %s ? $v%s : undefined; }})()", type, call, test, copied), s, doc if offered == 0 else "", uses)
+		offered += 1
+	}
+	return offered > 0
 }
 
 // Values under names: one is read or written by its name.
