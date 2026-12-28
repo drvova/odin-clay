@@ -35,6 +35,10 @@ double elapsed serverTime now currentTime time timestamp *Tick
 # read TEXT => TEXT: changes the declarations before they are read, for a way of writing that the reader does not know. It skips by itself what it
 # cannot read, and clay\missing.txt says so.
 #     read export declare using => export declare const
+# A panel takes any object and the name of one of its fields. Odin gives a record with one field, of each type that a panel shows.
+read add<T extends object, K extends keyof T & string>(object: T, property: K, options: readonly T[K][]): => add(object: { value: string }, property: "value", options: readonly string[]): OptionController; add(object: { value: number }, property: "value", options: readonly number[]): NumberOptionController; private rest_of_options():
+read add<T extends object, K extends keyof T & string>(object: T, property: K, min?: number, max?: number, step?: number): => add(object: { value: number }, property: "value", min?: number, max?: number, step?: number): NumberController; add(object: { value: boolean }, property: "value"): BooleanController; add(object: { value: string }, property: "value"): StringController; private rest_of_add():
+read addColor<T extends object, K extends keyof T & string>(object: T, property: K): => addColor(object: { value: string }, property: "value"):
 
 # was OLD => NEW: a procedure or type that Clay calls something else now. Programs may go on using the old name.
 #     was mesh_paint => mesh_set_color

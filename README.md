@@ -54,7 +54,8 @@ Only when Clay keeps its declarations in other files, or when a new kind of type
 - `mesh_new(...)` makes one, `mesh_material(m)` reads a field and `mesh_set_material(m, x)` writes it. Where TypeScript has several ways to call something, the others end in what they take or in a number.
 - What may be left out has a default. A record of options goes by pointer: `&{roughness = 0.4}`. A result that may be missing comes with an `ok`.
 - What may be one of several records is a `union` of them: the states of an `Animator` are `clay.AnimatorStateClip{...}` or `clay.AnimatorStateBlend1D{...}`.
-- A callback is a `proc "contextless"` whose first parameter is the `data` you gave with it. Events are connected where they are: `clay.humanoid_died_connect(h, heard, data)`.
+- A callback is a `proc "contextless"` whose first parameter is the `data` you gave with it. Events are connected where they are: `clay.humanoid_died_connect(h, heard, data)`. A listener is taken away with the same function and the same `data`, by the class that added it.
+- What TypeScript keeps under names is asked for one by one: `size, ok := clay.model_handle_numbers(handle, "size")`.
 - Texts, slices and pointers that come from Clay are overwritten after a while. Copy what you keep.
 - Clay keeps an object as long as Odin has its handle. `clay.release(x)` gives one back that is made again and again; use it once and not afterwards.
 - `clay\extra.odin` and `clay\extra.txt` hold by hand what Clay wants spelled out in each program: the values of shaders, messages between server and clients, numbers on objects and saved values. If a Clay does not take one of these, `update` says so and goes on without it.

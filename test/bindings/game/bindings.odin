@@ -15,7 +15,7 @@ near :: proc(a, b: [3]f32) -> bool { return linalg.length(a - b) < 1e-4 }
 seen: int
 animator: clay.Animator
 figure, body, finger: clay.Object3D
-steps: int
+steps, unheard_steps: int
 frame: int
 
 @(export)
@@ -127,6 +127,9 @@ start :: proc "c" () {
 	clay.animator_add_event_listener(animator, .Marker, proc "contextless" (data: rawptr, event: ^clay.AnimationEvent) {
 		if marker, ok := event.(clay.AnimationEventMarker); ok && marker.name == "step" { (^int)(data)^ += 1 }
 	}, &steps)
+	count :: proc "contextless" (data: rawptr, event: ^clay.AnimationEvent) { (^int)(data)^ += 1 }
+	clay.animator_add_event_listener(animator, .Marker, count, &unheard_steps)
+	clay.animator_remove_event_listener(animator, .Marker, count, &unheard_steps)
 
 	holes := clay.model_profile_holes(clay.model_profile_new({{0, 0}, {9, 0}, {9, 9}, {0, 9}}, {{{1, 1}, {1, 2}, {2, 2}, {2, 1}}, {{5, 5}, {5, 7}, {7, 5}}}))
 	same("lists in a list", len(holes) == 2 && len(holes[0]) == 4 && len(holes[1]) == 3 && holes[1][0] == {5, 5})
@@ -138,6 +141,15 @@ start :: proc "c" () {
 	same("node of a shader", clay.tsl_uniform_node_value(node) == 5)
 	sky := clay.sky_new(&{turbidity = 7})
 	same("some of the settings", clay.sky_turbidity(sky) == 7)
+	slider := clay.gui_gui_add_3(clay.gui_gui_new(), &{value = 3}, 0, 10)
+	start := clay.gui_number_controller_get_value(slider)
+	clay.gui_number_controller_set_value(slider, 7)
+	same("slider of a panel", start == 3 && clay.gui_number_controller_get_value(slider) == 7)
+	loader := clay.texture_loader_new()
+	clay.loader_set_request_header(loader, "Accept", "image/png")
+	accept, there := clay.loader_request_header(loader, "Accept")
+	_, other := clay.loader_request_header(loader, "Other")
+	same("value under a name", there && accept == "image/png" && !other)
 }
 
 SETTLES :: 4 // frames until a pose shows what was set
@@ -160,6 +172,7 @@ update :: proc "c" (dt: f32) {
 	case 4 * SETTLES:
 		same("state among clips in a field", clay.animator_current_state(animator) == "Field" && abs(height - 3) < 1e-3)
 		same("event of one kind", steps > 0)
+		same("listener taken away", unheard_steps == 0)
 		same("end", true)
 	}
 }

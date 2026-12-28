@@ -13,12 +13,15 @@ Shape :: struct {
 	optional: bool,
 	null:     bool, // what is not there is null, not undefined
 	unheard:  bool, // a callback that TypeScript always wants, though Odin may leave it out
+	heard:    string, // the table of a listener that can be taken away again
+	heard_as: string, // and its type in TypeScript
 	literal:  bool, // a vector that is a plain record in TypeScript
 	or_list:  bool, // may also be a list of these, which counts as its first
 	name:     string, // of an Enum, a Record or a Callback in Odin; the array class of a Typed; the numbers of a Choice
 	decl:     ^Decl, // of a Class
 	record:   ^Record,
 	element:  ^Shape, // of a List
+	among:    []Shape, // what else a List may hold in TypeScript, which takes no list of fewer kinds for it
 	call:     ^Call,
 	others:   []Shape, // what else it may be instead
 }
@@ -232,7 +235,25 @@ class_shape :: proc(d: ^Decl) -> Shape { return {kind = .Class, decl = d} if typ
 
 list_shape :: proc(of: ^Type, p: Place) -> Shape {
 	e := shape(of, p)
-	if e.kind == .None || e.kind == .Void || e.kind == .Typed || e.kind == .Callback || e.optional || len(e.others) > 0 { return {} }
+	if len(e.others) > 0 {
+		// A list of this or that is offered as a list of each.
+		if p.out || e.optional { return {} }
+		lists: [dynamic]Shape
+		for one, i in e.others { if i == 0 { first := e; first.others = nil; append(&lists, list_of(first, p)) }; append(&lists, list_of(one, p)) }
+		kept: [dynamic]Shape
+		elements: [dynamic]Shape
+		for l in lists { if l.kind != .None { append(&kept, l); append(&elements, l.element^) } }
+		for &l in kept { l.among = elements[:] }
+		if len(kept) == 0 { return {} }
+		out := kept[0]
+		out.others = kept[1:]
+		return out
+	}
+	return list_of(e, p)
+}
+list_of :: proc(element: Shape, p: Place) -> Shape {
+	e := element
+	if e.kind == .None || e.kind == .Void || e.kind == .Typed || e.kind == .Callback || e.optional { return {} }
 	if e.kind == .Integer || e.kind == .Double { e.kind = .Number }
 	if !p.out && ts_type(e) == "" { return {} }
 	return {kind = .List, element = new_clone(e)}

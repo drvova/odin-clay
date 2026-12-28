@@ -94,13 +94,20 @@ list_reader :: proc(s: Shape) -> string {
 	for inmost.kind == .List { inmost = inmost.element^ }
 	base, _ := strings.replace_all(bare_type(e), "[]", "list_")
 	out := fmt.aprintf("list_%s%s", base, "_plain" if inmost.literal else "")
+	for a in s.among { other, _ := strings.replace_all(bare_type(a), "[]", "list_"); out = fmt.aprintf("%s_%s", out, other) }
 	if p, fresh := piece(out); fresh {
 		before := current
 		current = p
 		size, align := layout(e)
 		if e.kind == .Record { size, align = e.record.size, e.record.align }
 		value := read(e, fmt.aprintf("at + i * %d", align_up(size, align))) if e.kind != .Record else read_record(e.record, fmt.aprintf("(at + i * %d)", size))
-		p.code = fmt.aprintf("function %s(at: number, count: number): (%s)[] {{\n    const out: (%s)[] = [];\n    for (let i = 0; i < count; i += 1) {{ out.push(%s); }}\n    return out;\n}}\n", out, ts_written(e), ts_written(e), value)
+		held := ts_written(e)
+		if len(s.among) > 0 {
+			kinds: [dynamic]string
+			for a in s.among { append(&kinds, ts_written(a)) }
+			held = strings.join(kinds[:], " | ")
+		}
+		p.code = fmt.aprintf("function %s(at: number, count: number): (%s)[] {{\n    const out: (%s)[] = [];\n    for (let i = 0; i < count; i += 1) {{ out.push(%s); }}\n    return out;\n}}\n", out, held, held, value)
 		current = before
 	}
 	return need(out)
@@ -350,6 +357,33 @@ closure :: proc(s: Shape, function, data: string) -> string {
 	return fmt.aprintf("(%s): %s => {{ %s%s }}", strings.join(names[:], ", "), result, strings.to_string(before), call)
 }
 
+// The listener made before for this function and data, or a new one.
+heard :: proc(s: Shape, function, made: string) -> string {
+	name := fmt.aprintf("heard_%s", s.heard)
+	if p, fresh := piece(name); fresh {
+		type := s.heard_as
+		if type == "" {
+			// Written out: naming the function would count as a use of it, and Clay's compiler wants no such use on the other side.
+			before := current
+			current = p
+			params: [dynamic]string
+			for q, i in s.call.params { append(&params, fmt.aprintf("a%d: %s", i, ts_written(q.shape))) }
+			type = fmt.aprintf("(%s) => void", strings.join(params[:], ", "))
+			current = before
+		} else { append(&p.uses, ..current.uses[:]) }
+		p.code = fmt.aprintf(`type Of_%s = %s;
+const all_%s = new Map<number, Of_%s>();
+function %s(which: number, listener: Of_%s): Of_%s {{
+    const known = all_%s.get(which);
+    if (known !== undefined) {{ return known; }}
+    all_%s.set(which, listener);
+    return listener;
+}}
+`, name, type, name, name, name, name, name, name, name)
+	}
+	return fmt.aprintf("%s(%s * 4294967296 + %s_data, %s)", need(name), function, function, made)
+}
+
 // Whether a value passes as one number, and how.
 is_one :: proc(s: Shape) -> bool {
 	#partial switch s.kind {
@@ -444,6 +478,7 @@ pass :: proc(f: Field) -> Passed {
 		number(&out, n, "rawptr", fmt.aprintf("rawptr(%s)", n))
 		number(&out, fmt.aprintf("%s_data", n), "rawptr", fmt.aprintf("%s_data", n))
 		out.ts, fallback = closure(s, n, fmt.aprintf("%s_data", n)), "nil"
+		if s.heard != "" { out.ts = heard(s, n, out.ts) }
 		if s.optional { out.ts = fmt.aprintf("(%s === 0 ? %s : %s)", n, empty, out.ts) }
 		out.odin = fmt.aprintf("%s: %s%s, %s_data: rawptr = nil", n, t, " = nil" if s.optional || s.unheard else "", n)
 		return out
@@ -658,6 +693,7 @@ emit_call :: proc(name, target: string, f: ^Func, self: ^Decl, env: map[string]^
 		p.name, p.hint = a.name, fmt.aprintf("%s%s", hint, identifier(a.name))
 		t := a.type
 		if a.rest && t.kind == .Array { t = t.args[0] }
+		if t.kind == .Text && i > 0 && f.params[i - 1].type.kind == .Object && len(f.params[i - 1].type.members) == 1 && f.params[i - 1].type.members[0].name == t.name { append(&args, fmt.aprintf("\"%s\"", t.name)); continue } // the only field of the record before it
 		s := shape(t, p)
 		s.optional ||= a.optional
 		if c := hidden_class(t); c != nil { if single, ok := singles[c]; ok { append(&args, local_name(single)); uses = with(uses, single); continue } }
@@ -671,7 +707,14 @@ emit_call :: proc(name, target: string, f: ^Func, self: ^Decl, env: map[string]^
 			return
 		}
 		if s.optional && a.name == "target" { append(&args, "undefined"); continue }
-		if s.kind == .Callback && strings.has_suffix(short, "Listener") && (strings.has_prefix(short, "remove") || strings.has_prefix(short, "has")) { lose(name, "Clay would not know the listener again"); return }
+		if s.kind == .Callback && strings.has_suffix(short, "Listener") {
+			// Clay knows a listener by its function, so adding and removing have to give the same one.
+			for act in ([]string{"_add_", "_remove_", "_has_"}) { if strings.contains(name, act) { s.heard, _ = strings.replace(name, act, "_", 1) } }
+			if strings.has_prefix(target, "$0$.") && strings.count(target, ".") == 1 {
+				s.heard_as = fmt.aprintf("Parameters<%s[\"%s\"]>[%d]", type_name(self), short, i)
+				uses = with(uses, public[self])
+			} else { for q in s.call.params { if ts_type(q.shape) == "" { lose(name, "its listener has a type without a name"); return } } }
+		}
 		if bare && a.optional && s.kind != .None && s.kind != .Void { append(&args, "undefined"); lose_part(name, a.name, s, a.type); bared = name; continue }
 		if s.kind == .None || s.kind == .Void {
 			if a.optional { append(&args, "undefined"); lose_part(name, a.name, s, a.type); continue }
@@ -741,6 +784,10 @@ emit_member :: proc(m: Member, name, path: string, self: ^Decl, env: map[string]
 		}
 		base: [dynamic]Field
 		if self != nil && strings.contains(path, "$0$") { append(&base, Field{name = "self", odin = "self", shape = class_shape(self)}) }
+		if t := m.type; t != nil && t.kind == .Name && !m.optional && len(t.args) == 2 && (t.name == "Record" || t.name == "Map") && t.args[0].kind == .Name && t.args[0].name == "string" {
+			emit_named(t, own, fmt.aprintf("%s_set_%s", name, snake(m.name)), target, base[:], p, m.doc, uses)
+			return
+		}
 		if m.kind != .Setter {
 			s := shape(m.type, p)
 			s.optional ||= m.optional
@@ -761,6 +808,25 @@ emit_member :: proc(m: Member, name, path: string, self: ^Decl, env: map[string]
 		case: append(&base, field); emit(set, base[:], fmt.aprintf("%s = %s", target, value), {kind = .Void}, "", uses)
 		}
 	}
+}
+
+// Values under names: one is read or written by its name.
+emit_named :: proc(t: ^Type, own, set, target: string, base: []Field, place: Place, doc: string, uses: []Public) {
+	p := place
+	key := len(base)
+	params := make([dynamic]Field)
+	append(&params, ..base)
+	append(&params, Field{name = "name", odin = "name", shape = {kind = .Text}})
+	s := shape(t.args[1], p)
+	if s.kind == .None || s.kind == .Void || s.kind == .Callback { lose(own, describe(t)); return }
+	s.optional = true
+	is_map := t.name == "Map"
+	emit(own, params[:], fmt.aprintf("%s.get($%d$)" if is_map else "%s[$%d$]", target, key), s, doc, uses)
+	p.out = false
+	v := shape(t.args[1], p)
+	if v.kind == .None || v.kind == .Void || v.optional { return }
+	append(&params, Field{name = "value", odin = "value", shape = v})
+	emit(set, params[:], fmt.aprintf("%s.set($%d$, $%d$)" if is_map else "%s[$%d$] = $%d$", target, key, key + 1), {kind = .Void}, "", uses)
 }
 
 // Whether a vector has a method `set` that takes its numbers, which spares making another vector to copy from. A new Euler or Color is more than
