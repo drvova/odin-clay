@@ -15,6 +15,7 @@ Shape :: struct {
 	unheard:  bool, // a callback that TypeScript always wants, though Odin may leave it out
 	heard:    string, // the table of a listener that can be taken away again
 	heard_as: string, // and its type in TypeScript
+	said:     string, // how a Text is had from what is none, as an error
 	literal:  bool, // a vector that is a plain record in TypeScript
 	or_list:  bool, // may also be a list of these, which counts as its first
 	name:     string, // of an Enum, a Record or a Callback in Odin; the array class of a Typed; the numbers of a Choice
@@ -36,6 +37,7 @@ Record :: struct {
 	mixed, lists:    bool,
 	readonly:        bool, // something in it is, and Clay gives no such thing where the name of the type is asked for
 	written:         bool, // what is not readonly in it is there for a callback to change
+	single:          Public, // the object that Clay has only one of, among what is fixed
 	fixed:           []Member, // of a kind: what can have only one value, which Odin is not asked for
 	kinds:           []^Record, // it is one of these and has no fields of its own; in Odin a union
 	tag:             string, // the field by which one that Clay gives shows its kind
@@ -105,6 +107,7 @@ root :: proc(d: ^Decl) -> ^Decl { at := d; for { p := parent(at); if p == nil { 
 
 // The class of a type that Clay does not offer under a name, or not as a value, though objects of it can be reached.
 hidden_class :: proc(t: ^Type) -> ^Decl {
+	if t != nil && t.kind == .Of && t.args == nil { for d in lookup(t) { if d.kind == .Const { return hidden_class(d.type) } } }
 	if t == nil || t.kind != .Name || len(t.args) > 0 { return nil }
 	d := the_class(lookup(t))
 	if is_event(d) { return d }
@@ -146,6 +149,7 @@ shape :: proc(t: ^Type, p: Place) -> Shape {
 	case .Object: return object_shape(t, t.members, "", p)
 	case .Func: return call_shape(t.func, p)
 	case .Both: if members, ok := members_of_both(t); ok { return object_shape(t, members, p.hint, p) }
+	case .Part: if part := part_of(t); part != nil { return shape(part, p) }
 	case .Of:
 		if number := constant_of(t); number != nil { return shape(number, p) }
 		if all := constants_of(t); len(all) > 0 { either := Type{kind = .Union, args = all}; return union_shape(&either, p) }
@@ -183,6 +187,14 @@ constants_of :: proc(t: ^Type) -> []^Type {
 		}
 	}
 	return out[:]
+}
+
+// The type that a field has in a class, for `CLASS["field"]`.
+part_of :: proc(t: ^Type) -> ^Type {
+	d := the_class(lookup(t.args[0]))
+	if d == nil { return nil }
+	for at := d; at != nil; at = parent(at) { for m in members_of(family(at)) { if m.name == t.name && !m.hidden && m.type != nil && m.type != t { return m.type } } }
+	return nil
 }
 
 // The number a constant is, for `typeof` it.
@@ -300,6 +312,7 @@ list_of :: proc(element: Shape, p: Place) -> Shape {
 }
 
 flat :: proc(t: ^Type, p: Place, out: ^[dynamic]^Type) {
+	if t.kind == .Part { if part := part_of(t); part != nil { flat(part, p, out); return } }
 	if t.kind == .Union { for a in t.args { flat(a, p, out) }; return }
 	if t.kind == .Of { if number := constant_of(t); number != nil { append(out, number); return }; if all := constants_of(t); len(all) > 0 { append(out, ..all); return } }
 	if t.kind == .Name && t.name != "ColorRepresentation" && t.name not_in p.env {
@@ -465,6 +478,8 @@ call_shape :: proc(f: ^Func, place: Place) -> Shape {
 	for a in f.params {
 		p.name, p.out, p.hint = a.name, true, fmt.aprintf("%s%s", hint, identifier(a.name))
 		s := shape(a.type, p)
+		if a.type.kind == .Name && a.type.name == "unknown" { s = {kind = .Text, said = "String(%s)"} }
+		if a.type.kind == .Name && a.type.name == "Error" { s = {kind = .Text, said = "%s.message"} }
 		if s.kind == .None || a.rest { return {} }
 		append(&params, Field{name = a.name, odin = odin_name(a.name), shape = s})
 	}
@@ -525,12 +540,18 @@ object_shape :: proc(t: ^Type, members: []Member, name: string, place: Place, d:
 	records[key] = r
 	r.type_text = local_type(public[d]) if d != nil && d in public && len(d.generics) == 0 else ""
 	fields: [dynamic]Field
+	fixed: [dynamic]Member
 	p := place
 	base := name if name != "" else place.hint
 	bad := "" if len(members) > 0 else "nothing is known about it"
 	for m in members {
 		if m.hidden || m.kind == .New || m.kind == .Setter { continue }
 		p.name, p.hint = m.name, fmt.aprintf("%s%s", base, identifier(m.name))
+		if c := hidden_class(m.type); c != nil && c in singles && !place.out && d == nil {
+			append(&fixed, Member{name = m.name, type = new_clone(Type{kind = .Name, name = local_name(singles[c])}), readonly = true})
+			r.single = singles[c]
+			continue
+		}
 		if place.out && d == nil && m.readonly && m.type != nil && m.type.kind == .Func { append(&partly, fmt.aprintf("%s: %s is a function", base, m.name)); continue }
 		s := shape(m.type, p) if m.kind == .Property || m.kind == .Getter else {}
 		if place.out && ((s.kind == .Typed && d != nil) || s.kind == .Callback || (d != nil && (s.kind == .List || (s.kind == .Record && s.record.lists)))) { s = {} } // could be large, and is copied each time
@@ -561,7 +582,7 @@ object_shape :: proc(t: ^Type, members: []Member, name: string, place: Place, d:
 		r.align = max(r.align, align)
 	}
 	r.size = align_up(r.size, r.align)
-	r.fields = fields[:]
+	r.fields, r.fixed = fields[:], fixed[:]
 	r.name = claim(base, "record")
 	if r.name in refused { r.bad = "a compiler does not take it"; lose(r.name, r.bad); return {} }
 	append(&record_order, r)

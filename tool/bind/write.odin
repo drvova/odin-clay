@@ -252,6 +252,7 @@ read_record :: proc(r: ^Record, at: string) -> string {
 write_record :: proc(r: ^Record, at: string) -> string {
 	if r.kinds != nil { return read_record(r, at) }
 	b: strings.Builder
+	if r.single.name != "" { use(r.single) }
 	strings.write_string(&b, "{ ")
 	for m, i in r.fixed { fmt.sbprintf(&b, "%s%s: %s", ", " if i > 0 else "", key(m.name), fmt.tprintf("\"%s\"", m.type.name) if m.type.kind == .Text else m.type.name) }
 	for f, i in r.fields { fmt.sbprintf(&b, "%s%s: %s", ", " if i > 0 || len(r.fixed) > 0 else "", key(f.name), read(f.shape, fmt.tprintf("%s + %d", at, f.offset))) }
@@ -341,7 +342,7 @@ closure :: proc(s: Shape, function, data: string) -> string {
 		if q.optional { fmt.sbprintf(&before, "const at%d = %s === undefined || %s === null ? 0 : %s(%d); if (%s !== undefined && %s !== null) {{ ", i, name, name, need("room"), size, name, name) } else { fmt.sbprintf(&before, "const at%d = %s(%d); ", i, need("room"), size) }
 		r := q
 		r.optional = false
-		strings.write_string(&before, store_record(q.record, name, fmt.aprintf("at%d", i)) if q.kind == .Record else store(r, name, fmt.aprintf("at%d", i)))
+		strings.write_string(&before, store_record(q.record, name, fmt.aprintf("at%d", i)) if q.kind == .Record else store(r, fmt.aprintf(q.said, name) if q.said != "" else name, fmt.aprintf("at%d", i)))
 		strings.write_string(&before, " } " if q.optional else " ")
 		append(&values, fmt.aprintf("at%d", i))
 	}
@@ -686,7 +687,8 @@ describe :: proc(t: ^Type) -> string {
 }
 
 // A function, method or constructor. `target`: how TypeScript names it, with $0$ for the object if it belongs to one.
-emit_call :: proc(name, target: string, f: ^Func, self: ^Decl, env: map[string]^Type, hint, doc: string, made: ^Decl = nil, uses: []Public = nil, files := false) {
+// `field`: the target is no function but has what `f` gives.
+emit_call :: proc(name, target: string, f: ^Func, self: ^Decl, env: map[string]^Type, hint, doc: string, made: ^Decl = nil, uses: []Public = nil, files := false, field := false) {
 	p := Place{env = make(map[string]^Type), self = self, hint = hint}
 	for k, v in env { p.env[k] = v }
 	for g in f.generics { p.env[g.name] = g.default if g.default != nil else g.limit }
@@ -769,7 +771,7 @@ emit_call :: proc(name, target: string, f: ^Func, self: ^Decl, env: map[string]^
 		if got.kind != .None && got.kind != .Void { done.params = slice.clone([]Param{result}) }
 		s := call_shape(&done, p)
 		s.unheard = true
-		call := fmt.aprintf("%s(%s)", target, strings.join(args[:], ", "))
+		call := target if field else fmt.aprintf("%s(%s)", target, strings.join(args[:], ", "))
 		append(&params, Field{name = "done", odin = "done", shape = s})
 		for &l in longer { l.call = fmt.aprintf("void %s(%s).then($%d$)", target, l.call, len(params) - 1) }
 		emit(name, params[:], fmt.aprintf("void %s.then($%d$)", call, len(params) - 1), {kind = .Void}, doc, uses, files, longer[:])
@@ -799,6 +801,7 @@ emit_member :: proc(m: Member, name, path: string, self: ^Decl, env: map[string]
 	case .Property, .Getter, .Setter:
 		p := Place{env = env, self = self, hint = fmt.aprintf("%s%s", hint, identifier(m.name)), name = m.name, out = true}
 		if m.type != nil && m.type.kind == .Func && m.readonly || (m.type != nil && m.type.kind == .Func && self == nil) { emit_call(own, target, m.type.func, self, env, p.hint, m.doc, nil, uses); return }
+		if t := m.type; t != nil && t.kind == .Name && t.name == "Promise" && len(t.args) == 1 { waits := Func{gives = t}; emit_call(own, target, &waits, self, env, p.hint, m.doc, nil, uses, field = true); return }
 		if m.type != nil && m.type.kind == .Object && depth < 4 && m.kind == .Property {
 			calls := false
 			for i in m.type.members { if i.kind == .Method { calls = true } }

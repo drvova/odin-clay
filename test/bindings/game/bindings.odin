@@ -16,6 +16,7 @@ seen: int
 animator: clay.Animator
 figure, body, finger: clay.Object3D
 steps, unheard_steps: int
+faded: bool
 frame: int
 
 @(export)
@@ -196,6 +197,24 @@ void main() { numbers[gl_GlobalInvocationID.x] *= 2.0; }`,
 	})
 	clay.renderer_compute(twice, 4)
 	same("values under names", clay.compute_shader_id(twice) >= 0)
+
+	glass := clay.shader_material_new(&{
+		vertex_shader = "void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+		fragment_shader = "void main() { gl_FragColor = vec4(1.0); }",
+		blending = clay.CustomBlending,
+		blend_src = clay.OneFactor,
+		depth_func = clay.GreaterDepth,
+	})
+	same("option typed as a field of a class", clay.material_blend_src(glass) == clay.OneFactor && clay.material_depth_func(glass) == clay.GreaterDepth)
+
+	around := clay.cube_camera_new(0.1, 100, clay.web_gl_cube_render_target_new(64))
+	clay.cube_camera_update(around, clay.scene())
+	mirror := clay.ssr_pass_new(&{scene = clay.scene(), camera = clay.perspective_camera_new(60, 1, 0.1, 100).as_camera, width = 64, height = 64})
+	clay.ssr_pass_set_max_distance(mirror, 3)
+	same("the only one of its class", clay.ssr_pass_max_distance(mirror) == 3)
+
+	fading := clay.element_animate(clay.document_body(clay.the_document()), {{opacity = "0"}, {opacity = "1"}}, 50)
+	clay.animation_finished(fading, proc "contextless" (data: rawptr, value: clay.Animation) { (^bool)(data)^ = true }, &faded)
 }
 
 SETTLES :: 4 // frames until a pose shows what was set
@@ -219,6 +238,7 @@ update :: proc "c" (dt: f32) {
 		same("state among clips in a field", clay.animator_current_state(animator) == "Field" && abs(height - 3) < 1e-3)
 		same("event of one kind", steps > 0)
 		same("listener taken away", unheard_steps == 0)
+		same("field that is a promise", faded)
 		same("end", true)
 	}
 }

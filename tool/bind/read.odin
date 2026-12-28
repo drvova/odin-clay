@@ -12,7 +12,7 @@ import "core:strings"
 Token_Kind :: enum { End, Word, Text, Number, Mark }
 Token :: struct { kind: Token_Kind, text, doc: string } // doc: a comment /** of one line */ right before
 
-Type_Kind :: enum { Other, Name, Union, Both, Array, Func, Object, Text, Number, Truth, Of } // Both: A & B. Of: typeof a constant
+Type_Kind :: enum { Other, Name, Union, Both, Array, Func, Object, Text, Number, Truth, Of, Part } // Both: A & B. Of: typeof a constant. Part: A["b"]
 Type :: struct {
 	kind:    Type_Kind,
 	name:    string, // of a Name; the value of a Text, Number or Truth
@@ -179,9 +179,9 @@ read_postfix :: proc(r: ^Reader) -> ^Type {
 			t.args = make([]^Type, 1)
 			t.args[0] = of
 		} else {
-			read_type(r)
+			index := read_type(r)
 			expect(r, "]")
-			if t.kind == .Of && t.args == nil { t.args = slice.clone([]^Type{plain(.Text, ANY)}) } else { t = plain(.Other) }
+			if t.kind == .Name && index.kind == .Text { of := t; t = plain(.Part, index.name); t.args = slice.clone([]^Type{of}) } else if t.kind == .Of && t.args == nil { t.args = slice.clone([]^Type{plain(.Text, ANY)}) } else { t = plain(.Other) }
 		}
 	}
 	return t
@@ -223,9 +223,15 @@ read_primary :: proc(r: ^Reader) -> ^Type {
 		case "new": read_arrow(r); return plain(.Other)
 		case "true", "false": return plain(.Truth, t.text)
 		case "typeof":
-			if take(r, "import") { r.at += 3; for take(r, ".") { r.at += 1 }; return plain(.Other) }
 			of := plain(.Of, next(r).text)
 			of.scope = r.scope
+			if of.name == "import" {
+				expect(r, "(")
+				of.from = module_of(r, next(r).text)
+				expect(r, ")")
+				if !take(r, ".") { return plain(.Other) }
+				of.name = next(r).text
+			}
 			if take(r, ".") {
 				of.args = slice.clone([]^Type{plain(.Text, next(r).text)})
 				if is(r, ".") { of = plain(.Other); for take(r, ".") { r.at += 1 } }
