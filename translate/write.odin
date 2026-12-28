@@ -165,8 +165,9 @@ address :: proc(a: Value) -> string { return a.sum if a.sum != "" else number(a)
 
 load :: proc(w: ^Writer, it: Instruction, view: string, size: int) {
 	if 1 << uint(it.b) < size { // one that may lie across the elements of the view
-		a := pop_any(w)
-		push(w, {low = fmt.aprintf("load_%s(%s + %d)", view, number(a), it.a), memory = true, reads = a.reads})
+		a := pop_name(w)
+		at := number(a) if it.a == 0 else fmt.aprintf("(%s + %d)", number(a), it.a)
+		push(w, {low = fmt.aprintf("((%s & %d) === 0 ? %s[%s] : load_%s(%s))", at, size - 1, view, place(number(a), it.a, size), view, at), memory = true, reads = a.reads})
 		return
 	}
 	a := pop_any(w)
@@ -174,9 +175,16 @@ load :: proc(w: ^Writer, it: Instruction, view: string, size: int) {
 }
 
 store :: proc(w: ^Writer, it: Instruction, view: string, size: int) {
-	v, a := pop_any(w), pop_any(w)
+	v := pop_any(w)
+	if 1 << uint(it.b) < size {
+		a := pop_name(w)
+		keep_memory(w)
+		at := number(a) if it.a == 0 else fmt.aprintf("(%s + %d)", number(a), it.a)
+		line(w, "if ((", at, " & ", size - 1, ") === 0) { ", view, "[", place(number(a), it.a, size), "] = ", number(v), "; } else { store_", view, "(", at, ", ", number(v), "); }")
+		return
+	}
+	a := pop_any(w)
 	keep_memory(w)
-	if 1 << uint(it.b) < size { line(w, "store_", view, "(", number(a), " + ", it.a, ", ", number(v), ");"); return }
 	line(w, view, "[", place(address(a), it.a, size), "] = ", number(v), ";")
 }
 
@@ -316,13 +324,7 @@ write_function :: proc(m: ^Module, f: ^Function, name: string) -> string {
 				for i := len(w.frames) - 1; i > 0; i -= 1 {
 					outer := w.frames[i]
 					if !outer.aimed { continue }
-					if outer.op == .Loop {
-						line(&w, "if (b === ", outer.id, ") { b = 0; continue; }")
-						line(&w, "if (b !== 0) { break; }")
-					} else {
-						line(&w, "if (b === ", outer.id, ") { b = 0; break; }")
-						line(&w, "if (b !== 0) { break; }")
-					}
+					line(&w, "if (b !== 0) { if (b === ", outer.id, ") { b = 0; continue; } break; }" if outer.op == .Loop else ") { b = 0; } break; }")
 					break
 				}
 			}

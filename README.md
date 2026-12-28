@@ -71,18 +71,26 @@ Only when Clay keeps its declarations in other files, or when a new kind of type
 
 It does the same work in Odin and in TypeScript, in Clay and outside, checks that all come to the same results, and takes half a minute. The TypeScript is written by hand, step by step like the Odin. Milliseconds, the median, on a Ryzen 7 8745HX with Clay 0.5.10 and node 24:
 
+![Milliseconds for the same work in Odin and in TypeScript, outside and inside Clay](bench/results.png)
+
 | Work | Odin, native | Odin, WebAssembly in node | JavaScript in node | Odin in Clay | TypeScript in Clay | Odin / TypeScript in Clay |
 |---|---:|---:|---:|---:|---:|---:|
-| calls | 0.13 | 0.27 | 0.60 | 3.85 | 3.20 | 1.20 |
-| sieve | 0.43 | 0.51 | 0.89 | 15.99 | 11.68 | 1.37 |
-| hash | 0.56 | 0.63 | 0.64 | 6.21 | 7.91 | 0.78 |
-| bodies | 0.26 | 0.26 | 0.31 | 9.81 | 1.99 | 4.93 |
-| matrix | 0.20 | 0.21 | 0.35 | 8.42 | 8.68 | 0.97 |
-| sort | 0.88 | 0.51 | 1.10 | 24.21 | 26.38 | 0.92 |
-| map | 0.32 | 0.19 | 0.41 | 17.26 | 0.76 | 22.67 |
-| engine | - | - | - | 0.66 | 0.19 | 3.51 |
+| calls | 0.20 | 0.31 | 1.10 | 4.31 | 3.66 | 1.18 |
+| sieve | 0.63 | 0.77 | 1.33 | 23.06 | 15.12 | 1.53 |
+| hash | 0.58 | 0.66 | 0.66 | 6.74 | 8.12 | 0.83 |
+| bodies | 0.32 | 0.39 | 0.50 | 12.94 | 2.70 | 4.80 |
+| matrix | 0.25 | 0.24 | 0.59 | 10.76 | 11.42 | 0.94 |
+| sort | 1.12 | 0.72 | 1.30 | 26.40 | 32.45 | 0.81 |
+| map | 0.45 | 0.43 | 0.57 | 10.55 | 1.00 | 10.54 |
+| engine | - | - | - | 0.83 | 0.20 | 4.11 |
 
-In Clay, Odin is about as fast as TypeScript where both work on arrays and whole numbers. It is slower with records of `f64`, with calls of the engine (`engine` moves 1000 objects and reads where they are), and far slower with Odin's `map`: use arrays in what runs every frame.
+In Clay, Odin is about as fast as TypeScript where both work on arrays and whole numbers. It is slower with records of `f64`, with calls of the engine (`engine` moves 1000 objects and reads where they are), and far slower with Odin's `map`.
+
+What costs time in Clay is reading and writing memory: about 7 ns each time, whatever the type, while a local variable costs next to nothing. So in what runs every frame:
+
+- Copy a record into a local, work on that and write it back once: `a := all[i]; ...; all[i] = a`. In `bodies` that saves a quarter of the accesses, and more the longer the inner loop is.
+- Read a field that is used several times into a variable. The compiler often cannot, as another pointer may lead to the same place.
+- Use an array where the keys of a `map` are small numbers. Give a `map` its size when you make it, `make(map[K]V, size)`: filling it then takes half the time.
 
 ## Test
 

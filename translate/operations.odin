@@ -1,6 +1,8 @@
 package translate
 
 import "core:fmt"
+import "core:strconv"
+import "core:strings"
 
 // What works on values and memory alone.
 write_operation :: proc(w: ^Writer, it: Instruction) {
@@ -55,10 +57,10 @@ write_operation :: proc(w: ^Writer, it: Instruction) {
 	case .I32_Gt_S, .F32_Gt, .F64_Gt: binary(w, "%s > %s", true)
 	case .I32_Le_S, .F32_Le, .F64_Le: binary(w, "%s <= %s", true)
 	case .I32_Ge_S, .F32_Ge, .F64_Ge: binary(w, "%s >= %s", true)
-	case .I32_Lt_U: binary(w, "(%s >>> 0) < (%s >>> 0)", true)
-	case .I32_Gt_U: binary(w, "(%s >>> 0) > (%s >>> 0)", true)
-	case .I32_Le_U: binary(w, "(%s >>> 0) <= (%s >>> 0)", true)
-	case .I32_Ge_U: binary(w, "(%s >>> 0) >= (%s >>> 0)", true)
+	case .I32_Lt_U: compare_unsigned(w, "<")
+	case .I32_Gt_U: compare_unsigned(w, ">")
+	case .I32_Le_U: compare_unsigned(w, "<=")
+	case .I32_Ge_U: compare_unsigned(w, ">=")
 	case .F32_Eq, .F64_Eq: binary(w, "%s === %s", true)
 	case .F32_Ne, .F64_Ne: binary(w, "%s !== %s", true)
 	case .I32_Clz: unary(w, "Math.clz32(%s)")
@@ -67,10 +69,10 @@ write_operation :: proc(w: ^Writer, it: Instruction) {
 	case .I32_Add: sum(w, "+")
 	case .I32_Sub: sum(w, "-")
 	case .I32_Mul: binary(w, "Math.imul(%s, %s)")
-	case .I32_Div_S: binary(w, "divide(%s, %s)")
-	case .I32_Div_U: binary(w, "divide_unsigned(%s, %s)")
-	case .I32_Rem_S: binary(w, "rest(%s, %s)")
-	case .I32_Rem_U: binary(w, "rest_unsigned(%s, %s)")
+	case .I32_Div_S: divide(w, "(%s / %s | 0)", "divide(%s, %s)")
+	case .I32_Div_U: divide(w, "Math.floor((%s >>> 0) / %s)", "divide_unsigned(%s, %s)")
+	case .I32_Rem_S: divide(w, "(%s %% %s | 0)", "rest(%s, %s)")
+	case .I32_Rem_U: divide(w, "((%s >>> 0) %% %s)", "rest_unsigned(%s, %s)")
 	case .I32_And: binary(w, "(%s & %s)")
 	case .I32_Or: binary(w, "(%s | %s)")
 	case .I32_Xor: binary(w, "(%s ^ %s)")
@@ -80,21 +82,21 @@ write_operation :: proc(w: ^Writer, it: Instruction) {
 	case .I32_Rotl: binary(w, "turn_left(%s, %s)")
 	case .I32_Rotr: binary(w, "turn_right(%s, %s)")
 
-	case .I64_And: halves(w, "(%s & %s)")
-	case .I64_Or: halves(w, "(%s | %s)")
-	case .I64_Xor: halves(w, "(%s ^ %s)")
+	case .I64_And: halves(w, "&")
+	case .I64_Or: halves(w, "|")
+	case .I64_Xor: halves(w, "^")
 	case .I64_Add: helper(w, "wide_add", 2, true)
 	case .I64_Sub: helper(w, "wide_subtract", 2, true)
-	case .I64_Mul: helper(w, "wide_multiply", 2, true)
+	case .I64_Mul: multiply(w)
 	case .I64_Div_S: helper(w, "wide_divide", 2, true)
 	case .I64_Div_U: helper(w, "wide_divide_unsigned", 2, true)
 	case .I64_Rem_S: helper(w, "wide_rest", 2, true)
 	case .I64_Rem_U: helper(w, "wide_rest_unsigned", 2, true)
-	case .I64_Shl: helper(w, "wide_shift_left", 2, true)
-	case .I64_Shr_S: helper(w, "wide_shift_right", 2, true)
-	case .I64_Shr_U: helper(w, "wide_shift_right_unsigned", 2, true)
-	case .I64_Rotl: helper(w, "wide_turn_left", 2, true)
-	case .I64_Rotr: helper(w, "wide_turn_right", 2, true)
+	case .I64_Shl: if !shift(w, it.op) { helper(w, "wide_shift_left", 2, true) }
+	case .I64_Shr_S: if !shift(w, it.op) { helper(w, "wide_shift_right", 2, true) }
+	case .I64_Shr_U: if !shift(w, it.op) { helper(w, "wide_shift_right_unsigned", 2, true) }
+	case .I64_Rotl: if !shift(w, it.op) { helper(w, "wide_turn_left", 2, true) }
+	case .I64_Rotr: if !shift(w, it.op) { helper(w, "wide_turn_right", 2, true) }
 	case .I64_Clz: helper(w, "wide_clz", 1, true)
 	case .I64_Ctz: helper(w, "wide_ctz", 1, true)
 	case .I64_Popcnt: helper(w, "wide_popcount", 1, true)
@@ -170,12 +172,14 @@ extend :: proc(w: ^Writer, signed: bool) {
 
 // The lower half of an i64.
 @(private = "file")
-narrow :: proc(w: ^Writer) { v := &w.stack[len(w.stack) - 1]; v.wide, v.high = false, "" }
+narrow :: proc(w: ^Writer) { narrow_at(w, len(w.stack) - 1) }
+@(private = "file")
+narrow_at :: proc(w: ^Writer, at: int) { v := &w.stack[at]; v.wide, v.high = false, "" }
 
 @(private = "file")
-halves :: proc(w: ^Writer, format: string) {
+halves :: proc(w: ^Writer, sign: string) {
 	b, a := pop_any(w), pop_any(w)
-	push(w, {low = fmt.aprintf(format, a.low, b.low), high = fmt.aprintf(format, a.high, b.high), wide = true, memory = a.memory || b.memory, reads = both(a.reads, b.reads)})
+	push(w, {low = half(sign, a.low, b.low), high = half(sign, a.high, b.high), wide = true, memory = a.memory || b.memory, reads = both(a.reads, b.reads)})
 }
 
 @(private = "file")
@@ -185,4 +189,96 @@ compare :: proc(w: ^Writer, takes: int, format: string) {
 	a := pop_any(w)
 	low := fmt.aprintf(format, a.low, a.high) if takes == 1 else fmt.aprintf(format, a.low, a.high, b.low, b.high)
 	push(w, {low = low, test = true, memory = a.memory || b.memory, reads = both(a.reads, b.reads)})
+}
+
+// The number, if the expression is nothing else.
+@(private = "file")
+constant :: proc(text: string) -> (n: int, ok: bool) { return strconv.parse_int(strings.trim(text, "()"), 10) }
+
+// One half of `a sign b`. A mask is often nothing or everything in one of its halves.
+@(private = "file")
+half :: proc(sign, a, b: string) -> string {
+	other := a
+	n, known := constant(b)
+	if !known { n, known = constant(a); other = b }
+	if known {
+		switch {
+		case n == 0: return "0" if sign == "&" else other
+		case n == -1 && sign == "&": return other
+		}
+	}
+	return fmt.aprintf("(%s %s %s)", a, sign, b)
+}
+
+@(private = "file")
+compare_unsigned :: proc(w: ^Writer, sign: string) {
+	unsigned :: proc(v: Value) -> string {
+		if n, known := constant(number(v)); known && n >= 0 { return number(v) }
+		return fmt.aprintf("(%s >>> 0)", number(v))
+	}
+	b, a := pop_any(w), pop_any(w)
+	push(w, {low = fmt.aprintf("%s %s %s", unsigned(a), sign, unsigned(b)), test = true, memory = a.memory || b.memory, reads = both(a.reads, b.reads)})
+}
+
+// `simple` serves for a constant from 2 on: it is not 0, and the result needs no cut to 32 bits that `simple` does not make.
+@(private = "file")
+divide :: proc(w: ^Writer, simple, general: string) {
+	n, known := constant(number(w.stack[len(w.stack) - 1]))
+	binary(w, simple if known && n > 1 else general)
+}
+
+// Shifts and turns by a constant.
+@(private = "file")
+shift :: proc(w: ^Writer, op: Op) -> bool {
+	by, known := constant(w.stack[len(w.stack) - 1].low)
+	if !known { return false }
+	pop_any(w)
+	n := uint(by) & 63
+	if op == .I64_Rotr { n = (64 - n) & 63 }
+	if n == 0 { return true }
+	a := pop_name(w)
+	low, high := a.low, a.high
+	left :: proc(a: string, n: uint) -> string { return a if n == 0 else fmt.aprintf("(%s << %d)", a, n) }
+	// The 32 bits that stand in `high`:`low` from bit 32 - n on.
+	across :: proc(high, low: string, n: uint) -> string { return high if n == 0 else fmt.aprintf("(%s << %d | %s >>> %d)", high, n, low, 32 - n) }
+	#partial switch op {
+	case .I64_Shl:
+		if n >= 32 { low, high = "0", left(low, n - 32) } else { low, high = left(low, n), across(high, low, n) }
+	case .I64_Shr_U:
+		if n >= 32 { low, high = high if n == 32 else fmt.aprintf("(%s >>> %d | 0)", high, n - 32), "0" } else { low, high = across(high, low, 32 - n), fmt.aprintf("(%s >>> %d | 0)", high, n) }
+	case .I64_Shr_S:
+		if n >= 32 { low, high = high if n == 32 else fmt.aprintf("(%s >> %d)", high, n - 32), fmt.aprintf("(%s >> 31)", high) } else { low, high = across(high, low, 32 - n), fmt.aprintf("(%s >> %d)", high, n) }
+	case .I64_Rotl, .I64_Rotr:
+		if n >= 32 { low, high = high, low; n -= 32 }
+		low, high = across(low, high, n), across(high, low, n)
+	}
+	push(w, {low = low, high = high, wide = true, reads = a.reads})
+	return true
+}
+
+// Two numbers without an upper half are multiplied in place, as hashes do it all the time; see wide_multiply for how.
+@(private = "file")
+multiply :: proc(w: ^Writer) {
+	top := len(w.stack) - 1
+	if w.stack[top].high != "0" || w.stack[top - 1].high != "0" { helper(w, "wide_multiply", 2, true); return }
+	names: [2]string
+	for i in 0 ..< 2 {
+		at := top - i
+		narrow_at(w, at)
+		if _, known := constant(w.stack[at].low); !known && !is_name(w.stack[at].low) { settle(w, at) }
+		names[i] = w.stack[at].low
+	}
+	pop_any(w); pop_any(w)
+	unsigned :: proc(a: string) -> string {
+		if n, known := constant(a); known { return fmt.aprintf("%d", u32(n)) }
+		return fmt.aprintf("(%s >>> 0)", a)
+	}
+	own := slot_value(w, len(w.stack), true)
+	keep(w, own.low)
+	keep(w, own.high)
+	low := variable(w, "spare")
+	line(w, low, " = Math.imul(", names[1], ", ", names[0], ");")
+	line(w, own.high, " = Math.floor((", unsigned(names[1]), " * ", unsigned(names[0]), " - (", low, " >>> 0)) / 4294967296 + 0.5) | 0;")
+	line(w, own.low, " = ", low, ";")
+	append(&w.stack, own)
 }

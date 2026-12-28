@@ -11,8 +11,22 @@ export function memory_grow(more: number): number {
     state.pages += more;
     return state.pages - more;
 }
-export function memory_copy(to: number, from: number, count: number): void { if (count > 0) { U8.set(U8.slice(from, from + count), to); } }
-export function memory_fill(to: number, value: number, count: number): void { if (count > 0) { U8.fill(value & 255, to, to + count); } }
+// Clay takes about as long to begin a copy of any size as a loop over 64 bytes takes. `set` copes with parts that overlap.
+const SMALL = 64;
+export function memory_copy(to: number, from: number, count: number): void {
+    if (count <= 0) { return; }
+    if (count > SMALL || ((to | from | count) & 3) !== 0) { U8.set(U8.subarray(from, from + count), to); return; }
+    const words = count / 4;
+    const goal = to / 4;
+    const source = from / 4;
+    if (to <= from) { for (let i = 0; i < words; i += 1) { I32[goal + i] = I32[source + i]; } } else { for (let i = words - 1; i >= 0; i -= 1) { I32[goal + i] = I32[source + i]; } }
+}
+export function memory_fill(to: number, value: number, count: number): void {
+    if (count <= 0) { return; }
+    if (count > SMALL || ((to | count) & 3) !== 0) { U8.fill(value & 255, to, to + count); return; }
+    const word = Math.imul(value & 255, 0x01010101);
+    for (let i = to / 4; i < (to + count) / 4; i += 1) { I32[i] = word; }
+}
 export function load_I16(at: number): number { return (at & 1) === 0 ? I16[at / 2] : (U8[at] | U8[at + 1] << 8) << 16 >> 16; }
 export function load_U16(at: number): number { return (at & 1) === 0 ? U16[at / 2] : U8[at] | U8[at + 1] << 8; }
 export function load_I32(at: number): number { return (at & 3) === 0 ? I32[at / 4] : U8[at] | U8[at + 1] << 8 | U8[at + 2] << 16 | U8[at + 3] << 24; }
@@ -58,11 +72,11 @@ export function wide_subtract(a: number, a2: number, b: number, b2: number): num
     state.high = a2 - b2 - (low < 0 ? 1 : 0) | 0;
     return low | 0;
 }
+// The product as f64 is wrong by less than 2 ** 12. Without its lower half, which is known, it is a multiple of 2 ** 32, so rounding finds it.
 export function wide_multiply(a: number, a2: number, b: number, b2: number): number {
-    const low = (a & 65535) * (b & 65535);
-    const middle = (a & 65535) * (b >>> 16) + (a >>> 16) * (b & 65535) + Math.floor(low / 65536);
-    state.high = ((a >>> 16) * (b >>> 16) + Math.floor(middle / 65536) | 0) + Math.imul(a, b2) + Math.imul(a2, b) | 0;
-    return (middle % 65536) << 16 | low % 65536;
+    const low = Math.imul(a, b);
+    state.high = Math.floor(((a >>> 0) * (b >>> 0) - (low >>> 0)) / 4294967296 + 0.5) + Math.imul(a, b2) + Math.imul(a2, b) | 0;
+    return low;
 }
 // Long division; `state.left` and `state.left_high` hold the rest.
 export function wide_divide_unsigned(a: number, a2: number, b: number, b2: number): number {

@@ -5,6 +5,7 @@ package test
 import "core:fmt"
 import "core:hash"
 import "core:math"
+import "core:math/bits"
 import "core:math/linalg"
 import "core:math/rand"
 import "core:slice"
@@ -45,12 +46,29 @@ wholes :: proc() {
 			if y != 0 && !(x == min(i32) && y == -1) { mix(&sum, u64(u32(x / y))); mix(&sum, u64(u32(x % y))); mix(&sum, u64(u32(x) / u32(y))); mix(&sum, u64(u32(x) % u32(y))) }
 			fmt.assertf((a < b) == !(a >= b), "order")
 		}
+		constants(&sum, a)
 		fmt.println(a, i32(a), u16(a), i8(a), f64(a), i64(f64(a) / 3), sum)
 	}
 }
 
+// Copies and fills of all small sizes and some large ones, also onto themselves and at odd places.
+copies :: proc() {
+	sum: u64
+	bytes := make([]u8, 4096)
+	for size in ([]int{0, 1, 3, 4, 8, 12, 20, 60, 64, 65, 68, 128, 1000}) {
+		for step in ([]int{-64, -12, -4, -3, 0, 1, 4, 8, 60, 100}) {
+			for &b, i in bytes { b = u8(i * 7 + i / 251) }
+			copy(bytes[1024 + step:][:size], bytes[1024:][:size])
+			slice.fill(bytes[2048 + step:][:size], u8(size + step))
+			for b, i in bytes { sum = (sum ~ u64(b) + u64(i)) * 0x100000001b3 }
+		}
+	}
+	fmt.println("copies", sum)
+}
+
 main :: proc() {
 	wholes()
+	copies()
 	fmt.println("hashes", hash.fnv64a(transmute([]u8)string("Shinjuku")), hash.crc32(transmute([]u8)string("Shinjuku")), hash.murmur64a(transmute([]u8)string("Shinjuku")))
 	state := rand.create(26)
 	context.random_generator = rand.default_random_generator(&state)
@@ -81,3 +99,19 @@ main :: proc() {
 // Its name is that of a field of the translation's own.
 @(export)
 left :: proc "c" (x: i32) -> i32 { return x / 2 }
+
+// What the translator writes in place, as one side is known: shifts, turns, masks, products and divisions.
+constants :: proc(sum: ^u64, a: i64) {
+	mix :: proc(sum: ^u64, v: u64) { sum^ = (sum^ ~ v) * 0x100000001b3 }
+	u := u64(a)
+	mix(sum, u << 1); mix(sum, u << 31); mix(sum, u << 32); mix(sum, u << 33); mix(sum, u << 63)
+	mix(sum, u >> 1); mix(sum, u >> 31); mix(sum, u >> 32); mix(sum, u >> 33); mix(sum, u >> 63)
+	mix(sum, u64(a >> 1)); mix(sum, u64(a >> 31)); mix(sum, u64(a >> 32)); mix(sum, u64(a >> 33)); mix(sum, u64(a >> 63))
+	mix(sum, bits.rotate_left64(u, 1)); mix(sum, bits.rotate_left64(u, 31)); mix(sum, bits.rotate_left64(u, 32)); mix(sum, bits.rotate_left64(u, 47)); mix(sum, bits.rotate_left64(u, -5))
+	mix(sum, u & 0xffff_ffff); mix(sum, u & 0xffff_ffff_0000_0000); mix(sum, u & 0xff00); mix(sum, u | 0xffff_ffff); mix(sum, u ~ 0xffff_ffff_0000_0000)
+	low, high := u & 0xffff_ffff, u >> 32
+	mix(sum, low * 0x9e37_79b9); mix(sum, low * 0xffff_ffff); mix(sum, high * 3); mix(sum, low * high); mix(sum, low * low); mix(sum, (low * 0x85eb_ca6b) ~ (high * 0xc2b2_ae35))
+	x, y := i32(a), u32(a)
+	mix(sum, u64(u32(x / 7))); mix(sum, u64(u32(x % 7))); mix(sum, u64(u32(x / -3))); mix(sum, u64(y / 7)); mix(sum, u64(y % 5003)); mix(sum, u64(y / 0xffff_fff0)); mix(sum, u64(y % 0x8000_0001))
+	mix(sum, u64(y < 100) | u64(y >= 0x8000_0000) << 1 | u64(y <= 0xffff_fff0) << 2 | u64(7 < y) << 3)
+}
