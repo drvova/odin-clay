@@ -97,3 +97,7 @@ What costs time in Clay is reading and writing memory: about 7 ns each time, wha
     .\test.ps1
 
 It runs `test\test.odin` as WebAssembly in node and as TypeScript in Clay and compares what they print, tries the bindings and the messages between a server and a client in Clay, then uses the example without a window.
+
+## Licence
+
+[MIT](LICENSE). It covers what is in this repository, not Clay Engine nor the bindings that are made from its declarations: for those the terms of Clay apply.
